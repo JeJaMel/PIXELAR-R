@@ -2,6 +2,7 @@
 
 use crate::config::{BackgroundFitMode, DitherMode, OutlineMode, PixelarConfig, SamplingMode};
 use image::{Rgba, RgbaImage};
+use rayon::prelude::*;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -339,9 +340,9 @@ pub fn adjust_contrast_saturation(image: &mut RgbaImage, contrast: i32, saturati
     let c_factor = 1.0 + (c_val as f32 / 50.0) * 0.6;
     let s_factor = 1.0 + (s_val as f32 / 50.0) * 0.8;
 
-    for px in image.as_mut().chunks_exact_mut(4) {
+    image.as_mut().par_chunks_exact_mut(4).for_each(|px| {
         if px[3] == 0 {
-            continue;
+            return;
         }
         let mut r = px[0] as f32;
         let mut g = px[1] as f32;
@@ -362,7 +363,7 @@ pub fn adjust_contrast_saturation(image: &mut RgbaImage, contrast: i32, saturati
         px[0] = r.round() as u8;
         px[1] = g.round() as u8;
         px[2] = b.round() as u8;
-    }
+    });
 }
 
 /// Carga una paleta `.hex` (un color RRGGBB por línea).
@@ -732,6 +733,61 @@ pub fn pixelize_sprite_configured(
     Ok(resized)
 }
 
+/// Downscale rápido por promedio de área (Box filter) paralelizado con `rayon`, ideal para paisajes/fondos.
+fn downscale_area(image: &RgbaImage, new_size: (u32, u32)) -> RgbaImage {
+    let (sw, sh) = image.dimensions();
+    let (nw, nh) = (new_size.0.max(1), new_size.1.max(1));
+    if sw == 0 || sh == 0 {
+        return RgbaImage::new(nw, nh);
+    }
+    if sw < nw || sh < nh {
+        return downscale_block_center(image, (nw, nh));
+    }
+    let raw = image.as_raw();
+    let mut out = RgbaImage::new(nw, nh);
+    let sw_u = sw as usize;
+    let nw_u = nw as usize;
+    let row_bytes = nw_u * 4;
+
+    out.as_mut()
+        .par_chunks_exact_mut(row_bytes)
+        .enumerate()
+        .for_each(|(oy, row)| {
+            let y0 = ((oy as u64 * sh as u64) / nh as u64) as usize;
+            let y1 = ((((oy + 1) as u64 * sh as u64) / nh as u64) as usize)
+                .max(y0 + 1)
+                .min(sh as usize);
+            for ox in 0..nw_u {
+                let x0 = ((ox as u64 * sw as u64) / nw as u64) as usize;
+                let x1 = ((((ox + 1) as u64 * sw as u64) / nw as u64) as usize)
+                    .max(x0 + 1)
+                    .min(sw_u);
+                let mut sr = 0u64;
+                let mut sg = 0u64;
+                let mut sb = 0u64;
+                let mut cnt = 0u64;
+                for y in y0..y1 {
+                    let row_off = y * sw_u * 4;
+                    for x in x0..x1 {
+                        let off = row_off + x * 4;
+                        sr += raw[off] as u64;
+                        sg += raw[off + 1] as u64;
+                        sb += raw[off + 2] as u64;
+                        cnt += 1;
+                    }
+                }
+                let d = ox * 4;
+                if cnt > 0 {
+                    row[d] = ((sr + cnt / 2) / cnt) as u8;
+                    row[d + 1] = ((sg + cnt / 2) / cnt) as u8;
+                    row[d + 2] = ((sb + cnt / 2) / cnt) as u8;
+                }
+                row[d + 3] = 255;
+            }
+        });
+    out
+}
+
 #[inline(never)]
 fn nearest_palette_color(r: f32, g: f32, b: f32, palette: &[[u8; 3]]) -> [u8; 3] {
     let mut best = palette[0];
@@ -749,7 +805,7 @@ fn nearest_palette_color(r: f32, g: f32, b: f32, palette: &[[u8; 3]]) -> [u8; 3]
     best
 }
 
-/// Mapea cada píxel opaco al color más cercano de la paleta aplicando dithering Bayer ordenado opcional.
+/// Mapea cada píxel opaco al color más cercano de la paleta aplicando dithering Bayer ordenado opcional (paralelizado con rayon).
 pub fn quantize_to_palette_dithered(
     image: &mut RgbaImage,
     palette: &[[u8; 3]],
@@ -760,7 +816,15 @@ pub fn quantize_to_palette_dithered(
         return;
     }
     if dither_mode == DitherMode::None || dither_strength == 0 {
-        quantize_to_palette(image, palette);
+        image.as_mut().par_chunks_exact_mut(4).for_each(|px| {
+            if px[3] == 0 {
+                return;
+            }
+            let best = nearest_palette_color(px[0] as f32, px[1] as f32, px[2] as f32, palette);
+            px[0] = best[0];
+            px[1] = best[1];
+            px[2] = best[2];
+        });
         return;
     }
 
@@ -780,27 +844,32 @@ pub fn quantize_to_palette_dithered(
     if wu == 0 {
         return;
     }
+    let row_bytes = wu * 4;
 
-    for (i, px) in image.as_mut().chunks_exact_mut(4).enumerate() {
-        if px[3] == 0 {
-            continue;
-        }
-        let x = i % wu;
-        let y = i / wu;
-        let bayer = match dither_mode {
-            DitherMode::Bayer2x2 => BAYER_2X2[y & 1][x & 1],
-            DitherMode::Bayer4x4 => BAYER_4X4[y & 3][x & 3],
-            DitherMode::None => 0.0,
-        };
-        let delta = bayer * spread;
-        let r = (px[0] as f32 + delta).clamp(0.0, 255.0);
-        let g = (px[1] as f32 + delta).clamp(0.0, 255.0);
-        let b = (px[2] as f32 + delta).clamp(0.0, 255.0);
-        let best = nearest_palette_color(r, g, b, palette);
-        px[0] = best[0];
-        px[1] = best[1];
-        px[2] = best[2];
-    }
+    image
+        .as_mut()
+        .par_chunks_exact_mut(row_bytes)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                if px[3] == 0 {
+                    continue;
+                }
+                let bayer = match dither_mode {
+                    DitherMode::Bayer2x2 => BAYER_2X2[y & 1][x & 1],
+                    DitherMode::Bayer4x4 => BAYER_4X4[y & 3][x & 3],
+                    DitherMode::None => 0.0,
+                };
+                let delta = bayer * spread;
+                let r = (px[0] as f32 + delta).clamp(0.0, 255.0);
+                let g = (px[1] as f32 + delta).clamp(0.0, 255.0);
+                let b = (px[2] as f32 + delta).clamp(0.0, 255.0);
+                let best = nearest_palette_color(r, g, b, palette);
+                px[0] = best[0];
+                px[1] = best[1];
+                px[2] = best[2];
+            }
+        });
 }
 
 /// Cuantiza a `max_colors` mediante Median-Cut y aplica dithering Bayer opcional.
@@ -860,8 +929,8 @@ fn crop_center_for_aspect(image: &RgbaImage, target_w: u32, target_h: u32) -> Rg
     out
 }
 
-/// Pipeline dedicado para Paisajes y Fondos 2D (sin recorte de fondo, 100% opaco, Cover/Contain/Stretch y Bayer dithering).
-pub fn pixelize_background(image: &RgbaImage, cfg: &PixelarConfig) -> Result<RgbaImage, String> {
+/// Etapa 1 de Paisaje/Fondo (cacheable): encuadre + escalado opaco a resolución destino.
+pub fn resize_background_image(image: &RgbaImage, cfg: &PixelarConfig) -> RgbaImage {
     let tw = cfg.target_width.max(1);
     let th = cfg.target_height.max(1);
 
@@ -869,44 +938,36 @@ pub fn pixelize_background(image: &RgbaImage, cfg: &PixelarConfig) -> Result<Rgb
         BackgroundFitMode::Cover => {
             let cropped = crop_center_for_aspect(image, tw, th);
             match cfg.sampling_mode {
-                SamplingMode::Nearest => image::imageops::resize(
-                    &cropped,
-                    tw,
-                    th,
-                    image::imageops::FilterType::Nearest,
-                ),
-                SamplingMode::BlockCenter => downscale_block_center(&cropped, (tw, th)),
+                SamplingMode::Nearest | SamplingMode::BlockCenter => {
+                    downscale_block_center(&cropped, (tw, th))
+                }
                 SamplingMode::AutoGrid => {
                     if let Some(period) = detect_pixel_grid_size(&cropped) {
                         let nw = ((cropped.width() as f64 / period as f64).round() as u32).max(1);
                         let nh = ((cropped.height() as f64 / period as f64).round() as u32).max(1);
                         let snapped = downscale_dominant(&cropped, (nw, nh), 1);
-                        image::imageops::resize(&snapped, tw, th, image::imageops::FilterType::Triangle)
+                        downscale_area(&snapped, (tw, th))
                     } else {
-                        image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Triangle)
+                        downscale_area(&cropped, (tw, th))
                     }
                 }
-                SamplingMode::Dominant => {
-                    image::imageops::resize(&cropped, tw, th, image::imageops::FilterType::Triangle)
-                }
+                SamplingMode::Dominant => downscale_area(&cropped, (tw, th)),
             }
         }
         BackgroundFitMode::Stretch => {
-            let filter = if cfg.sampling_mode == SamplingMode::Nearest {
-                image::imageops::FilterType::Nearest
+            if cfg.sampling_mode == SamplingMode::Nearest {
+                downscale_block_center(image, (tw, th))
             } else {
-                image::imageops::FilterType::Triangle
-            };
-            image::imageops::resize(image, tw, th, filter)
+                downscale_area(image, (tw, th))
+            }
         }
         BackgroundFitMode::Contain => {
             let fitted = compute_fitted_size(image.dimensions(), (tw, th));
-            let filter = if cfg.sampling_mode == SamplingMode::Nearest {
-                image::imageops::FilterType::Nearest
+            let scaled = if cfg.sampling_mode == SamplingMode::Nearest {
+                downscale_block_center(image, fitted)
             } else {
-                image::imageops::FilterType::Triangle
+                downscale_area(image, fitted)
             };
-            let scaled = image::imageops::resize(image, fitted.0, fitted.1, filter);
             let fill = *image.get_pixel(0, 0);
             let bg_px = Rgba([fill[0], fill[1], fill[2], 255]);
             let mut canvas = RgbaImage::from_pixel(tw, th, bg_px);
@@ -925,10 +986,15 @@ pub fn pixelize_background(image: &RgbaImage, cfg: &PixelarConfig) -> Result<Rgb
         }
     };
 
-    // Paisajes y fondos son siempre 100% opacos
     for px in out.as_mut().chunks_exact_mut(4) {
         px[3] = 255;
     }
+    out
+}
+
+/// Etapa 2 de Paisaje/Fondo (ultrarrápida sobre imagen ya escalada): color + cuantización + Bayer dithering.
+pub fn finish_background_image(resized: &RgbaImage, cfg: &PixelarConfig) -> Result<RgbaImage, String> {
+    let mut out = resized.clone();
 
     if cfg.adjust_colors {
         adjust_contrast_saturation(&mut out, cfg.contrast, cfg.saturation);
@@ -942,6 +1008,12 @@ pub fn pixelize_background(image: &RgbaImage, cfg: &PixelarConfig) -> Result<Rgb
     }
 
     Ok(out)
+}
+
+/// Pipeline dedicado para Paisajes y Fondos 2D (sin recorte de fondo, 100% opaco, Cover/Contain/Stretch y Bayer dithering).
+pub fn pixelize_background(image: &RgbaImage, cfg: &PixelarConfig) -> Result<RgbaImage, String> {
+    let resized = resize_background_image(image, cfg);
+    finish_background_image(&resized, cfg)
 }
 
 #[cfg(test)]

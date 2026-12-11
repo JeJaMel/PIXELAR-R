@@ -482,6 +482,8 @@ canvas.addEventListener('pointerup', () => {
 let renderTimer = null;
 let processSeq = 0;
 let isOpeningFile = false;
+let isProcessing = false;
+let pendingProcess = false;
 
 function normalizePathKey(p) {
   return String(p || '').replace(/^\\\\\?\\/, '').replace(/\//g, '\\').toLowerCase();
@@ -491,10 +493,18 @@ function scheduleProcess(delay = 35) {
   if ((state.mode === 'single' || state.mode === 'background') && !state.hasImage) return;
   if (state.mode === 'sheet' && !state.sheetSourcePath) return;
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(runRustProcess, delay);
+  renderTimer = setTimeout(() => {
+    if (isProcessing) {
+      pendingProcess = true;
+      return;
+    }
+    runRustProcess();
+  }, delay);
 }
 
 async function runRustProcess() {
+  isProcessing = true;
+  pendingProcess = false;
   const seq = ++processSeq;
   try {
     if (state.mode === 'single' || state.mode === 'background') {
@@ -537,6 +547,12 @@ async function runRustProcess() {
   } catch (err) {
     if (seq !== processSeq) return;
     $('lbl-rust-status').textContent = `⚠ ${err}`;
+  } finally {
+    isProcessing = false;
+    if (pendingProcess) {
+      pendingProcess = false;
+      runRustProcess();
+    }
   }
 }
 
@@ -1211,8 +1227,15 @@ $('rng-dither-strength').oninput = () => {
 
 $('chk-tile-x').onchange = () => {
   state.cfg.tileable_x = $('chk-tile-x').checked;
-  if (state.hasImage) scheduleProcess(5);
-  else redraw();
+  if (state.mode === 'background') {
+    if (state.cfg.tileable_x && !state.unityFilename.endsWith('_tile.png')) {
+      state.unityFilename = state.unityFilename.replace(/\.png$/i, '_tile.png');
+    } else if (!state.cfg.tileable_x && state.unityFilename.endsWith('_tile.png')) {
+      state.unityFilename = state.unityFilename.replace(/_tile\.png$/i, '.png');
+    }
+    $('lbl-unity-name').textContent = `Unity: ${state.unityFilename}`;
+  }
+  redraw();
 };
 
 $('btn-save-project').onclick = () => saveProject(false);

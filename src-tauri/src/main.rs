@@ -8,9 +8,9 @@ use image::{ImageFormat, RgbaImage};
 use pixelar_core::{
     background::remove_solid_background,
     batch::process_batch_parallel,
-    config::PixelarConfig,
+    config::{BackgroundFitMode, PixelarConfig, SamplingMode},
     pipeline::{build_unity_filename, export_png, frame_sprite},
-    pixelize::{pixelize_background, pixelize_sprite_configured},
+    pixelize::{finish_background_image, pixelize_sprite_configured, resize_background_image},
     presets::{load_preset, save_preset},
     spritesheet::{
         build_spritesheet_filename, extract_frames_from_strip, process_folder_to_spritesheet,
@@ -35,10 +35,20 @@ struct BgCacheKey {
     remove_interior_holes: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct BgResizeCacheKey {
+    source_path: PathBuf,
+    target_width: u32,
+    target_height: u32,
+    bg_fit_mode: BackgroundFitMode,
+    sampling_mode: SamplingMode,
+}
+
 struct AppState {
     source_path: Option<PathBuf>,
     source_image: Option<Arc<RgbaImage>>,
     bg_cache: Option<(BgCacheKey, Arc<RgbaImage>)>,
+    bg_resize_cache: Option<(BgResizeCacheKey, Arc<RgbaImage>)>,
     project_root: PathBuf,
 }
 
@@ -91,6 +101,7 @@ impl AppState {
             source_path: None,
             source_image: None,
             bg_cache: None,
+            bg_resize_cache: None,
             project_root,
         }
     }
@@ -233,6 +244,7 @@ async fn open_image_file(
     guard.source_path = Some(norm_path);
     guard.source_image = Some(img);
     guard.bg_cache = None;
+    guard.bg_resize_cache = None;
 
     Ok(OpenImageResponse {
         path: norm_str,
@@ -249,7 +261,7 @@ async fn process_current_image(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ProcessResponse, String> {
     let t0 = Instant::now();
-    let (src_path, src_img, cached_bg, root) = {
+    let (src_path, src_img, cached_bg, cached_bg_resize, root) = {
         let guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
         let src_path = guard
             .source_path
@@ -272,7 +284,18 @@ async fn process_current_image(
             .bg_cache
             .as_ref()
             .and_then(|(k, img)| if *k == cache_key { Some(img.clone()) } else { None });
-        (src_path, src_img, cached, root)
+        let resize_key = BgResizeCacheKey {
+            source_path: src_path.clone(),
+            target_width: cfg.target_width,
+            target_height: cfg.target_height,
+            bg_fit_mode: cfg.bg_fit_mode,
+            sampling_mode: cfg.sampling_mode,
+        };
+        let cached_resize = guard
+            .bg_resize_cache
+            .as_ref()
+            .and_then(|(k, img)| if *k == resize_key { Some(img.clone()) } else { None });
+        (src_path, src_img, cached, cached_resize, root)
     };
 
     resolve_palette_path(&root, &mut cfg);
@@ -284,13 +307,27 @@ async fn process_current_image(
         erode_edges: cfg.erode_edges,
         remove_interior_holes: cfg.remove_interior_holes,
     };
+    let resize_key = BgResizeCacheKey {
+        source_path: src_path.clone(),
+        target_width: cfg.target_width,
+        target_height: cfg.target_height,
+        bg_fit_mode: cfg.bg_fit_mode,
+        sampling_mode: cfg.sampling_mode,
+    };
 
     let cfg_clone = cfg.clone();
-    let (fresh_bg, result) =
+    let (fresh_bg, fresh_bg_resize, result) =
         tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
             if cfg_clone.is_background_mode {
-                let result = pixelize_background(&src_img, &cfg_clone)?;
-                return Ok((None, result));
+                let (resized, computed_resize) = match cached_bg_resize {
+                    Some(img) => (img, None),
+                    None => {
+                        let fresh = Arc::new(resize_background_image(&src_img, &cfg_clone));
+                        (fresh.clone(), Some(fresh))
+                    }
+                };
+                let result = finish_background_image(&resized, &cfg_clone)?;
+                return Ok((None, computed_resize, result));
             }
 
             let (cleaned, computed_bg) = match cached_bg {
@@ -326,15 +363,20 @@ async fn process_current_image(
                 cfg_clone.alignment,
                 pad,
             );
-            Ok((computed_bg, result))
+            Ok((computed_bg, None, result))
         })
         .await
         .map_err(|e| format!("Error interno procesando imagen: {e}"))??;
 
-    if let Some(bg_img) = fresh_bg {
+    if fresh_bg.is_some() || fresh_bg_resize.is_some() {
         if let Ok(mut guard) = state.lock() {
             if guard.source_path.as_ref() == Some(&src_path) {
-                guard.bg_cache = Some((cache_key, bg_img));
+                if let Some(bg_img) = fresh_bg {
+                    guard.bg_cache = Some((cache_key, bg_img));
+                }
+                if let Some(res_img) = fresh_bg_resize {
+                    guard.bg_resize_cache = Some((resize_key, res_img));
+                }
             }
         }
     }
@@ -798,10 +840,12 @@ async fn load_project_file(
             guard.source_path = Some(src_path);
             guard.source_image = Some(src_img);
             guard.bg_cache = None;
+            guard.bg_resize_cache = None;
         } else {
             guard.source_path = None;
             guard.source_image = None;
             guard.bg_cache = None;
+            guard.bg_resize_cache = None;
         }
     }
 
