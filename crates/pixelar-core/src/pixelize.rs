@@ -71,6 +71,11 @@ pub fn compute_fitted_size(src: (u32, u32), max_size: (u32, u32)) -> (u32, u32) 
 /// Detecta el tamaño del píxel virtual (periodo P >= 3) por autocorrelación de gradientes.
 pub fn detect_pixel_grid_size(image: &RgbaImage) -> Option<u32> {
     let cropped = auto_crop(image);
+    detect_pixel_grid_size_cropped(&cropped)
+}
+
+/// Hot path interno: asume que la imagen ya está recortada (evita un `auto_crop` duplicado).
+fn detect_pixel_grid_size_cropped(cropped: &RgbaImage) -> Option<u32> {
     let (w, h) = cropped.dimensions();
     let max_period = (w.min(h) / 10).min(64) as usize;
     if max_period < 3 {
@@ -80,28 +85,34 @@ pub fn detect_pixel_grid_size(image: &RgbaImage) -> Option<u32> {
     let wu = w as usize;
     let hu = h as usize;
     let raw = cropped.as_raw();
+    let row_bytes = wu * 4;
 
     let mut gx = vec![0.0f64; wu.saturating_sub(1)];
     for y in 0..hu {
+        let row = &raw[y * row_bytes..(y + 1) * row_bytes];
         for x in 0..wu - 1 {
-            let a = (y * wu + x) * 4;
+            let a = x * 4;
             let b = a + 4;
-            gx[x] += (raw[b] as f64 - raw[a] as f64).abs()
-                + (raw[b + 1] as f64 - raw[a + 1] as f64).abs()
-                + (raw[b + 2] as f64 - raw[a + 2] as f64).abs();
+            gx[x] += (row[b] as f64 - row[a] as f64).abs()
+                + (row[b + 1] as f64 - row[a + 1] as f64).abs()
+                + (row[b + 2] as f64 - row[a + 2] as f64).abs();
         }
     }
 
-    let mut gy = vec![0.0f64; hu.saturating_sub(1)];
-    for y in 0..hu - 1 {
-        for x in 0..wu {
-            let a = (y * wu + x) * 4;
-            let b = ((y + 1) * wu + x) * 4;
-            gy[y] += (raw[b] as f64 - raw[a] as f64).abs()
-                + (raw[b + 1] as f64 - raw[a + 1] as f64).abs()
-                + (raw[b + 2] as f64 - raw[a + 2] as f64).abs();
-        }
-    }
+    let gy: Vec<f64> = (0..hu.saturating_sub(1))
+        .into_par_iter()
+        .map(|y| {
+            let row_a = &raw[y * row_bytes..(y + 1) * row_bytes];
+            let row_b = &raw[(y + 1) * row_bytes..(y + 2) * row_bytes];
+            let mut sum = 0.0f64;
+            for (pa, pb) in row_a.chunks_exact(4).zip(row_b.chunks_exact(4)) {
+                sum += (pb[0] as f64 - pa[0] as f64).abs()
+                    + (pb[1] as f64 - pa[1] as f64).abs()
+                    + (pb[2] as f64 - pa[2] as f64).abs();
+            }
+            sum
+        })
+        .collect();
 
     fn autocorr(profile: &[f64], max_lag: usize) -> Vec<f64> {
         let mut scores = vec![0.0f64; max_lag + 1];
@@ -619,7 +630,7 @@ pub fn pixelize_sprite(
     let fitted = compute_fitted_size(cropped.dimensions(), effective_target);
     let mut resized = match sampling_mode {
         SamplingMode::AutoGrid => {
-            if let Some(period) = detect_pixel_grid_size(&cropped) {
+            if let Some(period) = detect_pixel_grid_size_cropped(&cropped) {
                 let nw = ((cropped.width() as f64 / period as f64).round() as u32).max(1);
                 let nh = ((cropped.height() as f64 / period as f64).round() as u32).max(1);
                 let snapped = downscale_dominant(&cropped, (nw, nh), alpha_threshold);
@@ -685,7 +696,7 @@ pub fn pixelize_sprite_configured(
     let fitted = compute_fitted_size(cropped.dimensions(), effective_target);
     let mut resized = match cfg.sampling_mode {
         SamplingMode::AutoGrid => {
-            if let Some(period) = detect_pixel_grid_size(&cropped) {
+            if let Some(period) = detect_pixel_grid_size_cropped(&cropped) {
                 let nw = ((cropped.width() as f64 / period as f64).round() as u32).max(1);
                 let nh = ((cropped.height() as f64 / period as f64).round() as u32).max(1);
                 let snapped = downscale_dominant(&cropped, (nw, nh), cfg.alpha_threshold);

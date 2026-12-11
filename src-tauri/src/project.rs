@@ -8,7 +8,6 @@ use base64::Engine as _;
 use image::{ImageFormat, RgbaImage};
 use pixelar_core::config::PixelarConfig;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -161,12 +160,16 @@ fn decode_png_b64(png_b64: &str) -> Result<RgbaImage, String> {
 }
 
 fn extract_palette(img: &RgbaImage, max_colors: usize) -> (Vec<String>, usize) {
-    let mut unique: BTreeSet<[u8; 3]> = BTreeSet::new();
+    let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
     for px in img.as_raw().chunks_exact(4) {
         if px[3] > 0 {
-            unique.insert([px[0], px[1], px[2]]);
+            let rgb = [px[0], px[1], px[2]];
+            if !unique.contains(&rgb) {
+                unique.push(rgb);
+            }
         }
     }
+    unique.sort_unstable();
     let total = unique.len();
     let hex_list = unique
         .into_iter()

@@ -9,9 +9,21 @@ use image::RgbaImage;
 use pixelar_core::{editor::PixelEditorState, pipeline::export_png};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .timeout(Duration::from_secs(45))
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+    Ok(CLIENT.get_or_init(|| built))
+}
 
 const AI_CONFIG_FILENAME: &str = ".pixelar_ai.json";
 
@@ -177,15 +189,21 @@ fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
 }
 
 fn extract_hex_palette(img: &RgbaImage, max_colors: usize) -> Vec<String> {
-    let mut unique: BTreeSet<[u8; 3]> = BTreeSet::new();
+    let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
     for px in img.as_raw().chunks_exact(4) {
         if px[3] > 0 {
-            unique.insert([px[0], px[1], px[2]]);
+            let rgb = [px[0], px[1], px[2]];
+            if !unique.contains(&rgb) {
+                unique.push(rgb);
+                if unique.len() >= max_colors {
+                    break;
+                }
+            }
         }
     }
+    unique.sort_unstable();
     unique
         .into_iter()
-        .take(max_colors)
         .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect()
 }
@@ -295,10 +313,7 @@ async fn call_gemini(cfg: &AiConfig, system: &str, req: &AiChatRequest) -> Resul
         }
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+    let client = shared_http_client()?;
 
     let resp = client
         .post(&url)
@@ -362,10 +377,7 @@ async fn call_openai_compatible(
         "temperature": 0.2
     });
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+    let client = shared_http_client()?;
 
     let mut builder = client
         .post(url)

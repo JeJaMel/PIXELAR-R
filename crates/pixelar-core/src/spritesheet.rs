@@ -9,7 +9,8 @@ use crate::pixelize::{
     remove_orphan_pixels,
 };
 use image::RgbaImage;
-use std::collections::VecDeque;
+use rayon::prelude::*;
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -82,14 +83,14 @@ pub fn load_frames_from_folder(folder: &Path) -> Result<Vec<RgbaImage>, String> 
         return Err(format!("No se encontraron imágenes en {}", folder.display()));
     }
 
-    let mut frames = Vec::with_capacity(files.len());
-    for p in files {
-        let img = image::open(&p)
-            .map_err(|e| format!("Error abriendo {}: {e}", p.display()))?
-            .to_rgba8();
-        frames.push(img);
-    }
-    Ok(frames)
+    files
+        .par_iter()
+        .map(|p| {
+            image::open(p)
+                .map_err(|e| format!("Error abriendo {}: {e}", p.display()))
+                .map(|img| img.to_rgba8())
+        })
+        .collect()
 }
 
 /// Extrae frames de una tira o grilla por componentes conectados 8-conectados.
@@ -104,16 +105,16 @@ pub fn extract_frames_from_strip(
     let total = wu * hu;
     let raw = image.as_raw();
 
-    let mut visited = vec![false; total];
+    let mut visited = vec![0u8; total];
     let mut boxes: Vec<(u32, u32, u32, u32)> = Vec::new();
-    let mut queue = VecDeque::new();
+    let mut stack: Vec<u32> = Vec::with_capacity(4096);
 
     for start in 0..total {
-        if visited[start] || raw[start * 4 + 3] == 0 {
+        if visited[start] != 0 || raw[start * 4 + 3] == 0 {
             continue;
         }
-        visited[start] = true;
-        queue.push_back(start);
+        visited[start] = 1;
+        stack.push(start as u32);
 
         let mut area = 0usize;
         let mut min_x = w;
@@ -121,28 +122,29 @@ pub fn extract_frames_from_strip(
         let mut max_x = 0u32;
         let mut max_y = 0u32;
 
-        while let Some(idx) = queue.pop_front() {
+        while let Some(idx_u32) = stack.pop() {
+            let idx = idx_u32 as usize;
             area += 1;
-            let x = (idx % wu) as u32;
-            let y = (idx / wu) as u32;
-            min_x = min_x.min(x);
-            min_y = min_y.min(y);
-            max_x = max_x.max(x);
-            max_y = max_y.max(y);
+            let x = idx % wu;
+            let y = idx / wu;
+            let xu = x as u32;
+            let yu = y as u32;
+            min_x = min_x.min(xu);
+            min_y = min_y.min(yu);
+            max_x = max_x.max(xu);
+            max_y = max_y.max(yu);
 
-            for dy in -1isize..=1 {
-                for dx in -1isize..=1 {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
-                    let nx = x as isize + dx;
-                    let ny = y as isize + dy;
-                    if nx >= 0 && nx < wu as isize && ny >= 0 && ny < hu as isize {
-                        let nidx = (ny as usize) * wu + (nx as usize);
-                        if !visited[nidx] && raw[nidx * 4 + 3] > 0 {
-                            visited[nidx] = true;
-                            queue.push_back(nidx);
-                        }
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(wu - 1);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(hu - 1);
+            for ny in y0..=y1 {
+                let row_off = ny * wu;
+                for nx in x0..=x1 {
+                    let nidx = row_off + nx;
+                    if visited[nidx] == 0 && raw[nidx * 4 + 3] > 0 {
+                        visited[nidx] = 1;
+                        stack.push(nidx as u32);
                     }
                 }
             }
@@ -160,10 +162,13 @@ pub fn extract_frames_from_strip(
             let cw = x1 - x0;
             let ch = y1 - y0;
             let mut crop = RgbaImage::new(cw, ch);
+            let dst_raw = crop.as_mut();
+            let row_bytes = (cw * 4) as usize;
             for y in 0..ch {
-                for x in 0..cw {
-                    crop.put_pixel(x, y, *image.get_pixel(x0 + x, y0 + y));
-                }
+                let src_start = (((y0 + y) * w + x0) * 4) as usize;
+                let dst_start = ((y * cw) * 4) as usize;
+                dst_raw[dst_start..dst_start + row_bytes]
+                    .copy_from_slice(&raw[src_start..src_start + row_bytes]);
             }
             crop
         })
@@ -230,22 +235,25 @@ pub fn pack_spritesheet(
     }
     let cw = cell_size.0.max(1);
     let ch = cell_size.1.max(1);
-    let mut sheet = RgbaImage::new(cw * frames.len() as u32, ch);
+    let sheet_w = cw * frames.len() as u32;
+    let mut sheet = RgbaImage::new(sheet_w, ch);
+    let sheet_raw = sheet.as_mut();
+    let cell_row_bytes = (cw * 4) as usize;
+    let sheet_row_bytes = (sheet_w * 4) as usize;
 
     for (idx, f) in frames.iter().enumerate() {
-        let aligned = if f.dimensions() == (cw, ch) {
-            f.clone()
+        let aligned: Cow<'_, RgbaImage> = if f.dimensions() == (cw, ch) {
+            Cow::Borrowed(f)
         } else {
-            frame_sprite(f, (cw, ch), alignment, padding)
+            Cow::Owned(frame_sprite(f, (cw, ch), alignment, padding))
         };
-        let x_base = idx as u32 * cw;
-        for y in 0..ch {
-            for x in 0..cw {
-                let px = *aligned.get_pixel(x, y);
-                if px[3] > 0 {
-                    sheet.put_pixel(x_base + x, y, px);
-                }
-            }
+        let src_raw = aligned.as_raw();
+        let x_byte_off = idx * cell_row_bytes;
+        for y in 0..(ch as usize) {
+            let src_start = y * cell_row_bytes;
+            let dst_start = y * sheet_row_bytes + x_byte_off;
+            sheet_raw[dst_start..dst_start + cell_row_bytes]
+                .copy_from_slice(&src_raw[src_start..src_start + cell_row_bytes]);
         }
     }
     Ok(sheet)
@@ -274,49 +282,53 @@ pub fn process_frame_list(
     let eff_w = inner_w.saturating_sub(outline_margin).max(1);
     let eff_h = inner_h.saturating_sub(outline_margin).max(1);
 
-    let mut cropped = Vec::with_capacity(frames.len());
-    for raw in frames {
-        let img = if remove_bg && cfg.remove_background {
-            remove_solid_background(
-                raw,
-                cfg.bg_tolerance,
-                cfg.erode_edges,
-                cfg.despill,
-                None,
-                cfg.remove_interior_holes,
-            )
-        } else {
-            raw.clone()
-        };
-        cropped.push(auto_crop(&img));
-    }
+    let cropped: Vec<RgbaImage> = frames
+        .par_iter()
+        .map(|raw| {
+            if remove_bg && cfg.remove_background {
+                let img = remove_solid_background(
+                    raw,
+                    cfg.bg_tolerance,
+                    cfg.erode_edges,
+                    cfg.despill,
+                    None,
+                    cfg.remove_interior_holes,
+                );
+                auto_crop(&img)
+            } else {
+                auto_crop(raw)
+            }
+        })
+        .collect();
 
     let ref_w = cropped.iter().map(|f| f.width()).max().unwrap_or(1).max(1);
     let ref_h = cropped.iter().map(|f| f.height()).max().unwrap_or(1).max(1);
     let shared_scale = (eff_w as f64 / ref_w as f64).min(eff_h as f64 / ref_h as f64);
 
-    let mut pix_frames = Vec::with_capacity(cropped.len());
-    for f in &cropped {
-        let fw = ((f.width() as f64 * shared_scale).round() as u32).clamp(1, eff_w);
-        let fh = ((f.height() as f64 * shared_scale).round() as u32).clamp(1, eff_h);
-        let mut p = pixelize_sprite(
-            f,
-            (fw, fh),
-            cfg.alpha_threshold,
-            None,
-            None,
-            cfg.sampling_mode,
-            OutlineMode::None,
-        )?;
-        binarize_alpha(&mut p, cfg.alpha_threshold);
-        if cfg.cleanup_orphans {
-            remove_orphan_pixels(&mut p);
-        }
-        if cfg.adjust_colors {
-            adjust_contrast_saturation(&mut p, cfg.contrast, cfg.saturation);
-        }
-        pix_frames.push(p);
-    }
+    let pix_frames: Vec<RgbaImage> = cropped
+        .par_iter()
+        .map(|f| -> Result<RgbaImage, String> {
+            let fw = ((f.width() as f64 * shared_scale).round() as u32).clamp(1, eff_w);
+            let fh = ((f.height() as f64 * shared_scale).round() as u32).clamp(1, eff_h);
+            let mut p = pixelize_sprite(
+                f,
+                (fw, fh),
+                cfg.alpha_threshold,
+                None,
+                None,
+                cfg.sampling_mode,
+                OutlineMode::None,
+            )?;
+            binarize_alpha(&mut p, cfg.alpha_threshold);
+            if cfg.cleanup_orphans {
+                remove_orphan_pixels(&mut p);
+            }
+            if cfg.adjust_colors {
+                adjust_contrast_saturation(&mut p, cfg.contrast, cfg.saturation);
+            }
+            Ok(p)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     let shared_palette: Option<Vec<[u8; 3]>> = if let Some(pal_p) = cfg.palette_path.as_deref() {
         Some(load_hex_palette(pal_p)?)
@@ -332,21 +344,23 @@ pub fn process_frame_list(
         None
     };
 
-    let mut aligned = Vec::with_capacity(pix_frames.len());
-    for mut p in pix_frames {
-        if let Some(ref pal) = shared_palette {
-            quantize_to_palette(&mut p, pal);
-        }
-        if cfg.outline_mode != OutlineMode::None {
-            p = add_pixel_outline(&p, cfg.outline_mode);
-        }
-        aligned.push(frame_sprite(
-            &p,
-            (cfg.target_width, cfg.target_height),
-            cfg.alignment,
-            pad,
-        ));
-    }
+    let aligned: Vec<RgbaImage> = pix_frames
+        .into_par_iter()
+        .map(|mut p| {
+            if let Some(ref pal) = shared_palette {
+                quantize_to_palette(&mut p, pal);
+            }
+            if cfg.outline_mode != OutlineMode::None {
+                p = add_pixel_outline(&p, cfg.outline_mode);
+            }
+            frame_sprite(
+                &p,
+                (cfg.target_width, cfg.target_height),
+                cfg.alignment,
+                pad,
+            )
+        })
+        .collect();
 
     let sheet = pack_spritesheet(
         &aligned,
