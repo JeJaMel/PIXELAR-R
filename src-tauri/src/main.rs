@@ -20,7 +20,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::State;
 
@@ -36,16 +36,44 @@ struct BgCacheKey {
 
 struct AppState {
     source_path: Option<PathBuf>,
-    source_image: Option<RgbaImage>,
-    bg_cache: Option<(BgCacheKey, RgbaImage)>,
+    source_image: Option<Arc<RgbaImage>>,
+    bg_cache: Option<(BgCacheKey, Arc<RgbaImage>)>,
     project_root: PathBuf,
+}
+
+fn normalize_path(p: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    #[cfg(windows)]
+    {
+        let s = resolved.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    resolved
+}
+
+fn make_thumbnail(img: &RgbaImage, max_dim: u32) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if w <= max_dim && h <= max_dim {
+        return img.clone();
+    }
+    let ratio = (max_dim as f64 / w as f64).min(max_dim as f64 / h as f64);
+    let tw = ((w as f64 * ratio).round() as u32).max(1);
+    let th = ((h as f64 * ratio).round() as u32).max(1);
+    let filter = if w <= 256 && h <= 256 {
+        image::imageops::FilterType::Nearest
+    } else {
+        image::imageops::FilterType::Triangle
+    };
+    image::imageops::resize(img, tw, th, filter)
 }
 
 impl AppState {
     fn new() -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         // Resolver raíz donde viven palettes/, presets/, output/
-        let project_root = if cwd.join("presets").is_dir() {
+        let raw_root = if cwd.join("presets").is_dir() {
             cwd
         } else if let Some(parent) = cwd.parent() {
             if parent.join("presets").is_dir() {
@@ -56,6 +84,7 @@ impl AppState {
         } else {
             cwd
         };
+        let project_root = normalize_path(&raw_root);
 
         Self {
             source_path: None,
@@ -169,39 +198,43 @@ fn resolve_palette_path(root: &Path, cfg: &mut PixelarConfig) {
 }
 
 #[tauri::command]
-fn open_image_file(
+async fn open_image_file(
     path: String,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<OpenImageResponse, String> {
-    let p = PathBuf::from(&path);
-    let img = image::open(&p)
-        .map_err(|e| format!("No se pudo abrir la imagen: {e}"))?
-        .to_rgba8();
-    let (w, h) = img.dimensions();
+    let raw_path = PathBuf::from(&path);
+    if !raw_path.is_file() {
+        return Err(format!("El archivo no existe en disco: {path}"));
+    }
 
-    // Miniatura liviana para el panel Original (máx 240 px)
-    let thumb = if w > 240 || h > 240 {
-        let ratio = (240.0 / w as f64).min(240.0 / h as f64);
-        let tw = ((w as f64 * ratio).round() as u32).max(1);
-        let th = ((h as f64 * ratio).round() as u32).max(1);
-        image::imageops::resize(&img, tw, th, image::imageops::FilterType::Lanczos3)
-    } else {
-        img.clone()
-    };
-    let preview_png_b64 = encode_png_b64(&thumb)?;
-    let filename = p
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("sprite.png")
-        .to_string();
+    let (norm_path, img, w, h, preview_png_b64, filename) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let norm = normalize_path(&raw_path);
+            let img = image::open(&norm)
+                .map_err(|e| format!("No se pudo abrir la imagen: {e}"))?
+                .to_rgba8();
+            let (w, h) = img.dimensions();
+            // Miniatura rápida para panel Original y recientes (máx 192 px)
+            let thumb = make_thumbnail(&img, 192);
+            let preview_png_b64 = encode_png_b64(&thumb)?;
+            let filename = norm
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("sprite.png")
+                .to_string();
+            Ok((norm, Arc::new(img), w, h, preview_png_b64, filename))
+        })
+        .await
+        .map_err(|e| format!("Error interno al abrir imagen: {e}"))??;
 
+    let norm_str = norm_path.to_string_lossy().to_string();
     let mut guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
-    guard.source_path = Some(p);
+    guard.source_path = Some(norm_path);
     guard.source_image = Some(img);
     guard.bg_cache = None;
 
     Ok(OpenImageResponse {
-        path,
+        path: norm_str,
         filename,
         width: w,
         height: h,
@@ -210,20 +243,38 @@ fn open_image_file(
 }
 
 #[tauri::command]
-fn process_current_image(
+async fn process_current_image(
     mut cfg: PixelarConfig,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ProcessResponse, String> {
     let t0 = Instant::now();
-    let mut guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+    let (src_path, src_img, cached_bg, root) = {
+        let guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        let src_path = guard
+            .source_path
+            .clone()
+            .ok_or_else(|| "No hay imagen cargada.".to_string())?;
+        let src_img = guard
+            .source_image
+            .clone()
+            .ok_or_else(|| "No hay imagen cargada.".to_string())?;
+        let root = guard.project_root.clone();
+        let cache_key = BgCacheKey {
+            source_path: src_path.clone(),
+            remove_background: cfg.remove_background,
+            bg_tolerance: cfg.bg_tolerance,
+            despill: cfg.despill,
+            erode_edges: cfg.erode_edges,
+            remove_interior_holes: cfg.remove_interior_holes,
+        };
+        let cached = guard
+            .bg_cache
+            .as_ref()
+            .and_then(|(k, img)| if *k == cache_key { Some(img.clone()) } else { None });
+        (src_path, src_img, cached, root)
+    };
 
-    let src_path = guard
-        .source_path
-        .clone()
-        .ok_or_else(|| "No hay imagen cargada.".to_string())?;
-    let root = guard.project_root.clone();
     resolve_palette_path(&root, &mut cfg);
-
     let cache_key = BgCacheKey {
         source_path: src_path.clone(),
         remove_background: cfg.remove_background,
@@ -233,73 +284,62 @@ fn process_current_image(
         remove_interior_holes: cfg.remove_interior_holes,
     };
 
-    let cleaned = if let Some((ref cached_key, ref cached_img)) = guard.bg_cache {
-        if *cached_key == cache_key {
-            cached_img.clone()
-        } else {
-            let src = guard
-                .source_image
-                .as_ref()
-                .ok_or_else(|| "No hay imagen cargada.".to_string())?;
-            let fresh = if cfg.remove_background {
-                remove_solid_background(
-                    src,
-                    cfg.bg_tolerance,
-                    cfg.erode_edges,
-                    cfg.despill,
-                    None,
-                    cfg.remove_interior_holes,
-                )
-            } else {
-                src.clone()
+    let cfg_clone = cfg.clone();
+    let (fresh_bg, result) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let (cleaned, computed_bg) = match cached_bg {
+                Some(img) => (img, None),
+                None => {
+                    let fresh = if cfg_clone.remove_background {
+                        Arc::new(remove_solid_background(
+                            &src_img,
+                            cfg_clone.bg_tolerance,
+                            cfg_clone.erode_edges,
+                            cfg_clone.despill,
+                            None,
+                            cfg_clone.remove_interior_holes,
+                        ))
+                    } else {
+                        src_img.clone()
+                    };
+                    (fresh.clone(), Some(fresh))
+                }
             };
-            guard.bg_cache = Some((cache_key, fresh.clone()));
-            fresh
+
+            let max_pad = cfg_clone.target_width.min(cfg_clone.target_height).saturating_sub(1) / 2;
+            let pad = cfg_clone.padding.min(max_pad);
+            let inner = (
+                cfg_clone.target_width.saturating_sub(2 * pad).max(1),
+                cfg_clone.target_height.saturating_sub(2 * pad).max(1),
+            );
+
+            let pix = pixelize_sprite(
+                &cleaned,
+                inner,
+                cfg_clone.alpha_threshold,
+                cfg_clone.max_colors,
+                cfg_clone.palette_path.as_deref(),
+                cfg_clone.sampling_mode,
+                cfg_clone.outline_mode,
+            )?;
+            let result = frame_sprite(
+                &pix,
+                (cfg_clone.target_width, cfg_clone.target_height),
+                cfg_clone.alignment,
+                pad,
+            );
+            Ok((computed_bg, result))
+        })
+        .await
+        .map_err(|e| format!("Error interno procesando imagen: {e}"))??;
+
+    if let Some(bg_img) = fresh_bg {
+        if let Ok(mut guard) = state.lock() {
+            if guard.source_path.as_ref() == Some(&src_path) {
+                guard.bg_cache = Some((cache_key, bg_img));
+            }
         }
-    } else {
-        let src = guard
-            .source_image
-            .as_ref()
-            .ok_or_else(|| "No hay imagen cargada.".to_string())?;
-        let fresh = if cfg.remove_background {
-            remove_solid_background(
-                src,
-                cfg.bg_tolerance,
-                cfg.erode_edges,
-                cfg.despill,
-                None,
-                cfg.remove_interior_holes,
-            )
-        } else {
-            src.clone()
-        };
-        guard.bg_cache = Some((cache_key, fresh.clone()));
-        fresh
-    };
-    drop(guard);
-
-    let max_pad = cfg.target_width.min(cfg.target_height).saturating_sub(1) / 2;
-    let pad = cfg.padding.min(max_pad);
-    let inner = (
-        cfg.target_width.saturating_sub(2 * pad).max(1),
-        cfg.target_height.saturating_sub(2 * pad).max(1),
-    );
-
-    let pix = pixelize_sprite(
-        &cleaned,
-        inner,
-        cfg.alpha_threshold,
-        cfg.max_colors,
-        cfg.palette_path.as_deref(),
-        cfg.sampling_mode,
-        cfg.outline_mode,
-    )?;
-    let result = frame_sprite(
-        &pix,
-        (cfg.target_width, cfg.target_height),
-        cfg.alignment,
-        pad,
-    );
+    }
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (palette, color_count) = extract_hex_palette(&result, 64);
@@ -322,7 +362,7 @@ fn process_current_image(
 }
 
 #[tauri::command]
-fn process_strip_file(
+async fn process_strip_file(
     path: String,
     mut cfg: PixelarConfig,
     state: State<'_, Mutex<AppState>>,
@@ -335,55 +375,59 @@ fn process_strip_file(
         .clone();
     resolve_palette_path(&root, &mut cfg);
 
-    let p = PathBuf::from(&path);
-    let img = image::open(&p)
-        .map_err(|e| format!("Error abriendo tira: {e}"))?
-        .to_rgba8();
+    tauri::async_runtime::spawn_blocking(move || -> Result<SheetProcessResponse, String> {
+        let p = normalize_path(Path::new(&path));
+        let img = image::open(&p)
+            .map_err(|e| format!("Error abriendo tira: {e}"))?
+            .to_rgba8();
 
-    let cleaned = if cfg.remove_background {
-        remove_solid_background(
-            &img,
-            cfg.bg_tolerance,
-            cfg.erode_edges,
-            cfg.despill,
-            None,
-            cfg.remove_interior_holes,
-        )
-    } else {
-        img
-    };
+        let cleaned = if cfg.remove_background {
+            remove_solid_background(
+                &img,
+                cfg.bg_tolerance,
+                cfg.erode_edges,
+                cfg.despill,
+                None,
+                cfg.remove_interior_holes,
+            )
+        } else {
+            img
+        };
 
-    let extracted = extract_frames_from_strip(&cleaned, 16, 2);
-    if extracted.is_empty() {
-        return Err("No se detectaron frames visibles en la tira.".to_string());
-    }
-    let (frames, sheet) = process_frame_list(&extracted, &cfg, false)?;
-    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let (palette, _) = extract_hex_palette(&sheet, 64);
+        let extracted = extract_frames_from_strip(&cleaned, 16, 2);
+        if extracted.is_empty() {
+            return Err("No se detectaron frames visibles en la tira.".to_string());
+        }
+        let (frames, sheet) = process_frame_list(&extracted, &cfg, false)?;
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let (palette, _) = extract_hex_palette(&sheet, 64);
 
-    let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
-    let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
+        let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
+        let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
 
-    Ok(SheetProcessResponse {
-        frames: frames
-            .iter()
-            .map(|f| FramePayload {
-                width: f.width(),
-                height: f.height(),
-                rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
-            })
-            .collect(),
-        sheet_width: sheet.width(),
-        sheet_height: sheet.height(),
-        sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
-        palette,
-        elapsed_ms,
-        unity_filename,
+        Ok(SheetProcessResponse {
+            frames: frames
+                .iter()
+                .map(|f| FramePayload {
+                    width: f.width(),
+                    height: f.height(),
+                    rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
+                })
+                .collect(),
+            sheet_width: sheet.width(),
+            sheet_height: sheet.height(),
+            sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
+            palette,
+            elapsed_ms,
+            unity_filename,
+        })
     })
+    .await
+    .map_err(|e| format!("Error interno procesando tira: {e}"))?
 }
 
 #[tauri::command]
-fn process_frames_folder(
+async fn process_frames_folder(
     folder: String,
     mut cfg: PixelarConfig,
     state: State<'_, Mutex<AppState>>,
@@ -396,29 +440,33 @@ fn process_frames_folder(
         .clone();
     resolve_palette_path(&root, &mut cfg);
 
-    let p = PathBuf::from(&folder);
-    let (frames, sheet) = process_folder_to_spritesheet(&p, &cfg)?;
-    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let (palette, _) = extract_hex_palette(&sheet, 64);
-    let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
-    let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
+    tauri::async_runtime::spawn_blocking(move || -> Result<SheetProcessResponse, String> {
+        let p = normalize_path(Path::new(&folder));
+        let (frames, sheet) = process_folder_to_spritesheet(&p, &cfg)?;
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let (palette, _) = extract_hex_palette(&sheet, 64);
+        let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
+        let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
 
-    Ok(SheetProcessResponse {
-        frames: frames
-            .iter()
-            .map(|f| FramePayload {
-                width: f.width(),
-                height: f.height(),
-                rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
-            })
-            .collect(),
-        sheet_width: sheet.width(),
-        sheet_height: sheet.height(),
-        sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
-        palette,
-        elapsed_ms,
-        unity_filename,
+        Ok(SheetProcessResponse {
+            frames: frames
+                .iter()
+                .map(|f| FramePayload {
+                    width: f.width(),
+                    height: f.height(),
+                    rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
+                })
+                .collect(),
+            sheet_width: sheet.width(),
+            sheet_height: sheet.height(),
+            sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
+            palette,
+            elapsed_ms,
+            unity_filename,
+        })
     })
+    .await
+    .map_err(|e| format!("Error interno procesando carpeta: {e}"))?
 }
 
 #[tauri::command]
@@ -527,7 +575,7 @@ fn list_palettes(state: State<'_, Mutex<AppState>>) -> Result<Vec<String>, Strin
 }
 
 #[tauri::command]
-fn run_batch_job(
+async fn run_batch_job(
     input_dir: String,
     output_dir: String,
     mut cfg: PixelarConfig,
@@ -540,42 +588,46 @@ fn run_batch_job(
         .clone();
     resolve_palette_path(&root, &mut cfg);
 
-    let report = process_batch_parallel(Path::new(&input_dir), Path::new(&output_dir), &cfg, true)?;
-    let lines = report
-        .items
-        .iter()
-        .map(|it| {
-            let src = it
-                .source
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("?");
-            if it.ok {
-                let dst = it
-                    .output
-                    .as_ref()
-                    .and_then(|p| p.file_name())
+    tauri::async_runtime::spawn_blocking(move || -> Result<BatchSummaryResponse, String> {
+        let report = process_batch_parallel(Path::new(&input_dir), Path::new(&output_dir), &cfg, true)?;
+        let lines = report
+            .items
+            .iter()
+            .map(|it| {
+                let src = it
+                    .source
+                    .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("?");
-                let (w, h) = it.size.unwrap_or((0, 0));
-                format!("✓ {src} → {dst} ({w}×{h} px)")
-            } else {
-                format!("✗ {src}: {}", it.error.as_deref().unwrap_or("Error"))
-            }
-        })
-        .collect();
+                if it.ok {
+                    let dst = it
+                        .output
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("?");
+                    let (w, h) = it.size.unwrap_or((0, 0));
+                    format!("✓ {src} → {dst} ({w}×{h} px)")
+                } else {
+                    format!("✗ {src}: {}", it.error.as_deref().unwrap_or("Error"))
+                }
+            })
+            .collect();
 
-    Ok(BatchSummaryResponse {
-        total: report.items.len(),
-        succeeded: report.succeeded(),
-        failed: report.failed(),
-        elapsed_ms: report.elapsed_ms,
-        lines,
+        Ok(BatchSummaryResponse {
+            total: report.items.len(),
+            succeeded: report.succeeded(),
+            failed: report.failed(),
+            elapsed_ms: report.elapsed_ms,
+            lines,
+        })
     })
+    .await
+    .map_err(|e| format!("Error interno en batch: {e}"))?
 }
 
 #[tauri::command]
-fn get_workspace_info(
+async fn get_workspace_info(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<WorkspaceInfoResponse, String> {
     let root = state
@@ -583,57 +635,65 @@ fn get_workspace_info(
         .map_err(|_| "Estado bloqueado".to_string())?
         .project_root
         .clone();
-    let out_dir = root.join("output");
 
-    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-    if out_dir.is_dir() {
-        if let Ok(rd) = std::fs::read_dir(&out_dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_file()
-                    && p.extension()
-                        .and_then(|s| s.to_str())
-                        .map(|s| s.eq_ignore_ascii_case("png"))
-                        .unwrap_or(false)
-                {
-                    let mtime = e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-                    entries.push((mtime, p));
+    tauri::async_runtime::spawn_blocking(move || -> Result<WorkspaceInfoResponse, String> {
+        let out_dir = root.join("output");
+
+        let mut entries: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        if out_dir.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&out_dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_file()
+                        && p.extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.eq_ignore_ascii_case("png"))
+                            .unwrap_or(false)
+                    {
+                        let mtime = e
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                        entries.push((mtime, p));
+                    }
                 }
             }
         }
-    }
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+        entries.sort_by(|a, b| b.0.cmp(&a.0));
 
-    let mut recent_outputs = Vec::new();
-    for (_, p) in entries.into_iter().take(6) {
-        if let Ok(dyn_img) = image::open(&p) {
-            let rgba = dyn_img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            if let Ok(thumb_png_b64) = encode_png_b64(&rgba) {
-                let filename = p
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("sprite.png")
-                    .to_string();
-                recent_outputs.push(RecentFileEntry {
-                    path: p.to_string_lossy().to_string(),
-                    filename,
-                    width: w,
-                    height: h,
-                    thumb_png_b64,
-                });
+        let mut recent_outputs = Vec::new();
+        for (_, p) in entries.into_iter().take(6) {
+            let norm = normalize_path(&p);
+            if let Ok(dyn_img) = image::open(&norm) {
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                // Miniatura liviana (máx 96 px) para evitar lag en el Launchpad
+                let thumb = make_thumbnail(&rgba, 96);
+                if let Ok(thumb_png_b64) = encode_png_b64(&thumb) {
+                    let filename = norm
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("sprite.png")
+                        .to_string();
+                    recent_outputs.push(RecentFileEntry {
+                        path: norm.to_string_lossy().to_string(),
+                        filename,
+                        width: w,
+                        height: h,
+                        thumb_png_b64,
+                    });
+                }
             }
         }
-    }
 
-    Ok(WorkspaceInfoResponse {
-        project_root: root.to_string_lossy().to_string(),
-        output_dir: out_dir.to_string_lossy().to_string(),
-        recent_outputs,
+        Ok(WorkspaceInfoResponse {
+            project_root: root.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            recent_outputs,
+        })
     })
+    .await
+    .map_err(|e| format!("Error interno leyendo workspace: {e}"))?
 }
 
 #[tauri::command]

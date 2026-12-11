@@ -438,6 +438,13 @@ canvas.addEventListener('pointerup', () => {
 // Rust Backend Integration
 // ---------------------------------------------------------------------------
 let renderTimer = null;
+let processSeq = 0;
+let isOpeningFile = false;
+
+function normalizePathKey(p) {
+  return String(p || '').replace(/^\\\\\?\\/, '').replace(/\//g, '\\').toLowerCase();
+}
+
 function scheduleProcess(delay = 35) {
   if (state.mode === 'single' && !state.hasImage) return;
   if (state.mode === 'sheet' && !state.sheetSourcePath) return;
@@ -446,9 +453,11 @@ function scheduleProcess(delay = 35) {
 }
 
 async function runRustProcess() {
+  const seq = ++processSeq;
   try {
     if (state.mode === 'single') {
       const res = await invoke('process_current_image', { cfg: state.cfg });
+      if (seq !== processSeq) return;
       const sizeChanged = state.imgW !== res.width || state.imgH !== res.height;
       state.imgW = res.width;
       state.imgH = res.height;
@@ -469,6 +478,7 @@ async function runRustProcess() {
       const cmd = state.sheetSourceKind === 'strip' ? 'process_strip_file' : 'process_frames_folder';
       const arg = state.sheetSourceKind === 'strip' ? { path: state.sheetSourcePath, cfg: state.cfg } : { folder: state.sheetSourcePath, cfg: state.cfg };
       const res = await invoke(cmd, arg);
+      if (seq !== processSeq) return;
       state.frames = res.frames.map((f) => ({ w: f.width, h: f.height, rgba: b64ToBytes(f.rgba_b64) }));
       state.animIdx = 0;
       state.spritePalette = res.palette;
@@ -483,6 +493,7 @@ async function runRustProcess() {
       startAnimation();
     }
   } catch (err) {
+    if (seq !== processSeq) return;
     $('lbl-rust-status').textContent = `⚠ ${err}`;
   }
 }
@@ -636,17 +647,32 @@ function syncUiFromConfig() {
 
 // Button & control listeners
 async function openImageByPath(path) {
-  const info = await invoke('open_image_file', { path });
-  state.hasImage = true;
-  state.sourcePath = info.path;
-  $('lbl-file-info').textContent = `${info.filename} (${info.width}×${info.height} px)`;
-  $('lbl-orig-dims').textContent = `${info.width}×${info.height}`;
-  $('img-original').src = `data:image/png;base64,${info.preview_png_b64}`;
-  $('img-original').classList.remove('hidden');
-  $('lbl-orig-empty').classList.add('hidden');
-  recordRecentFile(info.path, info.filename, `${info.width}×${info.height}`, `data:image/png;base64,${info.preview_png_b64}`);
+  if (isOpeningFile) return;
+  isOpeningFile = true;
+  state.mode = 'single';
   showView('editor');
-  scheduleProcess(5);
+  $('lbl-rust-status').textContent = '● Cargando imagen...';
+
+  try {
+    const info = await invoke('open_image_file', { path });
+    state.hasImage = true;
+    state.sourcePath = info.path;
+    $('lbl-file-info').textContent = `${info.filename} (${info.width}×${info.height} px)`;
+    $('lbl-orig-dims').textContent = `${info.width}×${info.height}`;
+    $('img-original').src = `data:image/png;base64,${info.preview_png_b64}`;
+    $('img-original').classList.remove('hidden');
+    $('lbl-orig-empty').classList.add('hidden');
+    recordRecentFile(info.path, info.filename, `${info.width}×${info.height} px`, `data:image/png;base64,${info.preview_png_b64}`);
+    scheduleProcess(5);
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ ${err}`;
+    // Si el archivo reciente ya no existe, limpiarlo de localStorage
+    if (String(err).includes('no existe')) {
+      removeRecentFile(path);
+    }
+  } finally {
+    isOpeningFile = false;
+  }
 }
 
 async function promptOpenImage() {
@@ -696,9 +722,22 @@ function showView(viewName) {
 function recordRecentFile(path, filename, dims, thumbUrl) {
   let recents = [];
   try { recents = JSON.parse(localStorage.getItem('pixelar_recents') || '[]'); } catch (_) {}
-  recents = recents.filter((r) => r.path !== path);
+  const key = normalizePathKey(path);
+  recents = recents.filter((r) => normalizePathKey(r.path) !== key);
   recents.unshift({ path, filename, dims, thumbUrl });
-  localStorage.setItem('pixelar_recents', JSON.stringify(recents.slice(0, 8)));
+  try {
+    localStorage.setItem('pixelar_recents', JSON.stringify(recents.slice(0, 6)));
+  } catch (_) {}
+}
+
+function removeRecentFile(path) {
+  let recents = [];
+  try { recents = JSON.parse(localStorage.getItem('pixelar_recents') || '[]'); } catch (_) {}
+  const key = normalizePathKey(path);
+  recents = recents.filter((r) => normalizePathKey(r.path) !== key);
+  try {
+    localStorage.setItem('pixelar_recents', JSON.stringify(recents));
+  } catch (_) {}
 }
 
 async function refreshHomeInfo() {
@@ -720,12 +759,13 @@ async function refreshHomeInfo() {
   let localRecents = [];
   try { localRecents = JSON.parse(localStorage.getItem('pixelar_recents') || '[]'); } catch (_) {}
 
-  // Combinar recientes locales + exportados en output/ sin duplicar
+  // Combinar recientes locales + exportados en output/ sin duplicar (rutas normalizadas)
   const seen = new Set();
   const merged = [];
   for (const item of [...localRecents, ...serverRecents]) {
-    if (!item?.path || seen.has(item.path)) continue;
-    seen.add(item.path);
+    const key = normalizePathKey(item?.path);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     merged.push(item);
   }
 
