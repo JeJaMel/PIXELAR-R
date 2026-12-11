@@ -47,6 +47,9 @@ const state = {
   spritePalette: [],
   selection: null, // {x0, y0, x1, y1}
   hoverPx: null,
+  aiConfigured: false,
+  aiBusy: false,
+  aiHistory: [],
 
   // Config synced with Rust PixelarConfig
   cfg: {
@@ -1009,10 +1012,175 @@ async function loadPresetsAndPalettes() {
   } catch (_) {}
 }
 
+// ---------------------------------------------------------------------------
+// BYOK AI Copilot (per-user local config & deterministic pixel actions)
+// ---------------------------------------------------------------------------
+const AI_PROVIDER_DEFAULTS = {
+  gemini: { model: 'gemini-2.5-flash', showUrl: false, keyPlaceholder: 'Tu API Key de Google Gemini...' },
+  opencode: { model: 'glm-5', showUrl: false, keyPlaceholder: 'Tu API Key de OpenCode Go...' },
+  opencode_free: { model: 'big-pickle', showUrl: false, keyPlaceholder: 'API Key opcional...' },
+  custom: { model: 'llama3.2', showUrl: true, keyPlaceholder: 'API Key (opcional para Ollama local)...' },
+};
+
+function updateAiProviderUi(overrideModel = false) {
+  const prov = $('sel-ai-provider').value;
+  const meta = AI_PROVIDER_DEFAULTS[prov] || AI_PROVIDER_DEFAULTS.gemini;
+  $('inp-ai-base-url').classList.toggle('hidden', !meta.showUrl);
+  $('inp-ai-key').placeholder = meta.keyPlaceholder;
+  if (overrideModel || !$('inp-ai-model').value.trim()) {
+    $('inp-ai-model').value = meta.model;
+  }
+}
+
+function applyAiStatusUi(st) {
+  state.aiConfigured = !!st.configured;
+  $('sel-ai-provider').value = st.provider || 'gemini';
+  $('inp-ai-model').value = st.model || AI_PROVIDER_DEFAULTS[$('sel-ai-provider').value]?.model || '';
+  $('inp-ai-base-url').value = st.base_url || '';
+  updateAiProviderUi(false);
+
+  if (st.has_api_key) {
+    $('inp-ai-key').value = '';
+    $('inp-ai-key').placeholder = 'API Key guardada localmente (déjalo vacío para mantenerla)';
+  }
+
+  const lbl = $('lbl-ai-status');
+  if (st.configured) {
+    lbl.textContent = `● ${st.provider} • ${st.model}`;
+    lbl.className = 'text-[11px] font-semibold text-primary truncate';
+    $('ai-cfg-card').classList.add('hidden');
+  } else {
+    lbl.textContent = '○ Sin conectar (BYOK)';
+    lbl.className = 'text-[11px] font-semibold text-secondary';
+    $('ai-cfg-card').classList.remove('hidden');
+  }
+}
+
+async function loadAiConfigStatus() {
+  try {
+    const st = await invoke('get_ai_config');
+    applyAiStatusUi(st);
+  } catch (_) {}
+}
+
+function appendChatMessage(role, text, metaText = '') {
+  const box = $('chat-messages');
+  const div = document.createElement('div');
+  if (role === 'user') {
+    div.className = 'rounded-lg bg-primary/15 border border-primary/40 p-2 text-on-surface self-end max-w-[92%] whitespace-pre-wrap';
+  } else if (role === 'error') {
+    div.className = 'rounded-lg bg-error-container/60 border border-error/40 p-2 text-on-error-container whitespace-pre-wrap';
+  } else {
+    div.className = 'rounded-lg bg-surface-container border border-outline-variant p-2.5 text-on-surface whitespace-pre-wrap';
+  }
+  div.textContent = text;
+  if (metaText) {
+    const badge = document.createElement('div');
+    badge.className = 'mt-1.5 pt-1 border-t border-outline-variant/60 font-mono text-[10px] text-primary';
+    badge.textContent = metaText;
+    div.appendChild(badge);
+  }
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+  return div;
+}
+
+async function sendAiChatMessage() {
+  if (state.aiBusy) return;
+  const inp = $('inp-chat');
+  const msg = inp.value.trim();
+  if (!msg) return;
+
+  inp.value = '';
+  appendChatMessage('user', msg);
+  const thinkingEl = appendChatMessage('assistant', 'Pensando...');
+  state.aiBusy = true;
+  $('btn-chat-send').disabled = true;
+
+  try {
+    const req = {
+      message: msg,
+      width: state.imgW,
+      height: state.imgH,
+      rgba_b64: state.rgba ? bytesToB64(state.rgba) : null,
+      selection: state.selection,
+      palette: state.spritePalette,
+      unity_filename: state.unityFilename,
+      history: state.aiHistory.slice(-8),
+    };
+
+    const res = await invoke('ai_copilot_chat', { request: req });
+    thinkingEl.remove();
+
+    if (res.modified && res.rgba_b64) {
+      pushUndo();
+      state.rgba = b64ToBytes(res.rgba_b64);
+      if (state.mode === 'sheet' && state.frames[state.animIdx]) {
+        state.frames[state.animIdx].rgba = new Uint8ClampedArray(state.rgba);
+      }
+      if (res.palette) {
+        state.spritePalette = res.palette;
+        renderSwatches();
+      }
+      redraw();
+    }
+
+    const metaParts = [];
+    if (res.actions_applied && res.actions_applied.length) {
+      metaParts.push(`✓ ${res.actions_applied.join(' · ')}`);
+    }
+    if (res.exported_path) {
+      metaParts.push(`Guardado: ${res.exported_path}`);
+    }
+    appendChatMessage('assistant', res.reply, metaParts.join('\n'));
+    state.aiHistory.push({ role: 'user', content: msg });
+    state.aiHistory.push({ role: 'assistant', content: res.reply });
+  } catch (err) {
+    thinkingEl.remove();
+    appendChatMessage('error', `Error: ${err}`);
+  } finally {
+    state.aiBusy = false;
+    $('btn-chat-send').disabled = false;
+    inp.focus();
+  }
+}
+
+$('btn-toggle-ai-cfg').onclick = () => $('ai-cfg-card').classList.toggle('hidden');
+$('sel-ai-provider').onchange = () => updateAiProviderUi(true);
+$('btn-save-ai').onclick = async () => {
+  try {
+    const st = await invoke('save_ai_config', {
+      input: {
+        provider: $('sel-ai-provider').value,
+        api_key: $('inp-ai-key').value,
+        model: $('inp-ai-model').value,
+        base_url: $('inp-ai-base-url').value || null,
+      },
+    });
+    applyAiStatusUi(st);
+    appendChatMessage(
+      'assistant',
+      st.configured
+        ? `Cuenta local guardada (${st.provider} / ${st.model}). Tu clave permanece solo en tu PC.`
+        : 'Configuración guardada, pero falta tu API Key o URL de endpoint para conectar.'
+    );
+  } catch (err) {
+    appendChatMessage('error', `No se pudo guardar la cuenta: ${err}`);
+  }
+};
+$('btn-chat-send').onclick = sendAiChatMessage;
+$('inp-chat').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendAiChatMessage();
+  }
+});
+
 window.addEventListener('resize', resizeCanvasToWell);
 window.addEventListener('DOMContentLoaded', () => {
   syncUiFromConfig();
   renderSwatches();
   loadPresetsAndPalettes();
+  loadAiConfigStatus();
   showView('home');
 });

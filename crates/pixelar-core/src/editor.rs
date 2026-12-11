@@ -164,4 +164,166 @@ impl PixelEditorState {
         }
         moved
     }
+
+    fn normalize_region(&self, region: Option<(u32, u32, u32, u32)>) -> (u32, u32, u32, u32) {
+        let (w, h) = self.image.dimensions();
+        region
+            .map(|(a, b, c, d)| (a.min(c).min(w), b.min(d).min(h), a.max(c).min(w), b.max(d).min(h)))
+            .unwrap_or((0, 0, w, h))
+    }
+
+    pub fn shift_region(
+        &mut self,
+        region: Option<(u32, u32, u32, u32)>,
+        dx: i32,
+        dy: i32,
+    ) -> usize {
+        if dx == 0 && dy == 0 {
+            return 0;
+        }
+        let (w, h) = self.image.dimensions();
+        let (x0, y0, x1, y1) = self.normalize_region(region);
+        if x1 <= x0 || y1 <= y0 {
+            return 0;
+        }
+
+        self.push_undo();
+        let snap = self.image.clone();
+
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if snap.get_pixel(x, y)[3] > 0 {
+                    self.image.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+                }
+            }
+        }
+
+        let mut moved = 0usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let px = *snap.get_pixel(x, y);
+                if px[3] > 0 {
+                    let nx = x as i32 + dx;
+                    let ny = y as i32 + dy;
+                    if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
+                        self.image.put_pixel(nx as u32, ny as u32, px);
+                        moved += 1;
+                    }
+                }
+            }
+        }
+        moved
+    }
+
+    pub fn flip_horizontal(&mut self, region: Option<(u32, u32, u32, u32)>) -> usize {
+        let (x0, y0, x1, y1) = self.normalize_region(region);
+        if x1 <= x0 || y1 <= y0 {
+            return 0;
+        }
+
+        self.push_undo();
+        let snap = self.image.clone();
+        let mut flipped = 0usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let src_x = x0 + (x1 - 1 - x);
+                let px = *snap.get_pixel(src_x, y);
+                self.image.put_pixel(x, y, px);
+                if px[3] > 0 {
+                    flipped += 1;
+                }
+            }
+        }
+        flipped
+    }
+
+    pub fn recolor(
+        &mut self,
+        region: Option<(u32, u32, u32, u32)>,
+        from_rgb: [u8; 3],
+        to_rgb: [u8; 3],
+        tolerance: u32,
+    ) -> usize {
+        let (x0, y0, x1, y1) = self.normalize_region(region);
+        if x1 <= x0 || y1 <= y0 {
+            return 0;
+        }
+
+        let tol_sq = (tolerance as i32) * (tolerance as i32);
+        let mut changed = 0usize;
+        let mut pushed = false;
+
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let px = self.image.get_pixel(x, y).0;
+                if px[3] == 0 {
+                    continue;
+                }
+                let dr = px[0] as i32 - from_rgb[0] as i32;
+                let dg = px[1] as i32 - from_rgb[1] as i32;
+                let db = px[2] as i32 - from_rgb[2] as i32;
+                if dr * dr + dg * dg + db * db <= tol_sq {
+                    if !pushed {
+                        self.push_undo();
+                        pushed = true;
+                    }
+                    self.image
+                        .put_pixel(x, y, Rgba([to_rgb[0], to_rgb[1], to_rgb[2], px[3]]));
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn erase_region(&mut self, region: Option<(u32, u32, u32, u32)>) -> usize {
+        let (x0, y0, x1, y1) = self.normalize_region(region);
+        if x1 <= x0 || y1 <= y0 {
+            return 0;
+        }
+
+        let mut erased = 0usize;
+        let mut pushed = false;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if self.image.get_pixel(x, y)[3] > 0 {
+                    if !pushed {
+                        self.push_undo();
+                        pushed = true;
+                    }
+                    self.image.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+                    erased += 1;
+                }
+            }
+        }
+        erased
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_flip_recolor_and_erase_work_with_undo() {
+        let mut img = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
+        img.put_pixel(1, 2, Rgba([200, 10, 10, 255]));
+        let mut ed = PixelEditorState::new(img);
+
+        assert_eq!(ed.shift_region(None, 2, 1), 1);
+        assert_eq!(ed.image.get_pixel(3, 3).0, [200, 10, 10, 255]);
+        assert_eq!(ed.image.get_pixel(1, 2).0[3], 0);
+
+        assert_eq!(ed.recolor(None, [200, 10, 10], [10, 200, 10], 5), 1);
+        assert_eq!(ed.image.get_pixel(3, 3).0, [10, 200, 10, 255]);
+
+        assert_eq!(ed.flip_horizontal(None), 1);
+        assert_eq!(ed.image.get_pixel(4, 3).0, [10, 200, 10, 255]);
+
+        assert_eq!(ed.erase_region(Some((4, 3, 5, 4))), 1);
+        assert_eq!(ed.image.get_pixel(4, 3).0[3], 0);
+
+        assert!(ed.undo());
+        assert_eq!(ed.image.get_pixel(4, 3).0, [10, 200, 10, 255]);
+    }
 }

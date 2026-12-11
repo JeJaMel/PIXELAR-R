@@ -635,13 +635,16 @@
 
         <div id="ai-cfg-card" class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2 text-xs">
           <select id="sel-ai-provider" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs">
-            <option value="opencode">OpenCode Go</option>
+            <option value="gemini">Google Gemini (BYOK)</option>
+            <option value="opencode">OpenCode Go (BYOK)</option>
             <option value="opencode_free">OpenCode Free</option>
-            <option value="gemini">Google Gemini</option>
+            <option value="custom">OpenAI-compatible / Local (Ollama)</option>
           </select>
-          <input id="inp-ai-key" type="password" placeholder="Pega tu API Key aquí..." class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs">
-          <input id="inp-ai-model" type="text" value="glm-5" placeholder="Modelo (ej. glm-5, gemini-2.5-flash)" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs">
-          <button id="btn-save-ai" type="button" class="py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container">Guardar cuenta</button>
+          <input id="inp-ai-key" type="password" placeholder="Tu API Key personal (guardada solo en tu PC)..." class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs">
+          <input id="inp-ai-model" type="text" value="gemini-2.5-flash" placeholder="Modelo (ej. gemini-2.5-flash, glm-5, llama3.2)" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs">
+          <input id="inp-ai-base-url" type="text" placeholder="Endpoint URL (ej. http://localhost:11434/v1/chat/completions)" class="hidden rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-[11px]">
+          <span class="text-[10px] text-outline leading-snug">Cada usuario usa su propia clave local (.pixelar_ai.json, sin modelo compartido).</span>
+          <button id="btn-save-ai" type="button" class="py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container">Guardar cuenta local</button>
         </div>
 
         <div id="lbl-selection-scope" class="px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant text-[11px] text-on-surface-variant">

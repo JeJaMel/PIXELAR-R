@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+
 use base64::Engine as _;
 use image::{ImageFormat, RgbaImage};
 use pixelar_core::{
@@ -634,6 +636,43 @@ fn get_workspace_info(
     })
 }
 
+#[tauri::command]
+fn get_ai_config(state: State<'_, Mutex<AppState>>) -> Result<ai::AiConfigStatus, String> {
+    let root = state
+        .lock()
+        .map_err(|_| "Estado bloqueado".to_string())?
+        .project_root
+        .clone();
+    let cfg = ai::load_ai_config(&root);
+    Ok(ai::to_status(&cfg))
+}
+
+#[tauri::command]
+fn save_ai_config(
+    input: ai::SaveAiConfigInput,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<ai::AiConfigStatus, String> {
+    let root = state
+        .lock()
+        .map_err(|_| "Estado bloqueado".to_string())?
+        .project_root
+        .clone();
+    ai::save_ai_config(&root, input)
+}
+
+#[tauri::command]
+async fn ai_copilot_chat(
+    request: ai::AiChatRequest,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<ai::AiChatResponse, String> {
+    let root = state
+        .lock()
+        .map_err(|_| "Estado bloqueado".to_string())?
+        .project_root
+        .clone();
+    ai::run_copilot_chat(&root, request).await
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -651,6 +690,9 @@ fn main() {
             list_palettes,
             run_batch_job,
             get_workspace_info,
+            get_ai_config,
+            save_ai_config,
+            ai_copilot_chat,
         ])
         .run(tauri::generate_context!())
         .expect("Error ejecutando PIXELAR-R");

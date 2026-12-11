@@ -53,7 +53,18 @@ Definido en `Cargo.toml` (Rust edition 2021, resolver 2, licencia MIT):
    - `palettes/`: paletas en formato `.hex` (`endesga32.hex`).
    - `unity/PixelArtImporter.cs`: `AssetPostprocessor` para Unity 2021.2+ / Unity 6 que intercepta cualquier textura cuya ruta contenga `PixelArt` y aplica `Point`, sin compresión, sin mipmaps, `PPU = 64`, pivote por tipo de asset y *slicing* automático si coincide con `_sheet_<cols>x<rows>`.
 
-## 3. Convenciones y contratos importantes
+## 3. Copiloto IA (Arquitectura BYOK — Bring Your Own Key)
+
+El Copiloto IA de PIXELAR-R es **estrictamente personal por usuario (BYOK)** y **no utiliza ningún modelo compartido ni backend intermediario**:
+- Cada usuario configura su propia API Key, proveedor, modelo y (opcionalmente) `base_url` personalizado desde la pestaña **Chat IA** o la pantalla de inicio.
+- La configuración se persiste localmente en `<project_root>/.pixelar_ai.json` (excluido en `.gitignore`; nunca se sube al repositorio ni se embebe en el binario).
+- Proveedores soportados desde el equipo del usuario:
+  - **Google Gemini** (`gemini`, vía `generativelanguage.googleapis.com`).
+  - **OpenCode Go / Free** (`opencode`, `opencode_free`, protocolo OpenAI-compatible).
+  - **OpenAI-compatible / Local (Ollama, LM Studio, etc.)** (`custom`, configurable con `base_url` y API key opcional para endpoints locales).
+- El Copiloto traduce instrucciones en lenguaje natural a **acciones deterministas en `pixelar-core::editor`** (`wave_region`, `shift_region`, `recolor`, `flip_horizontal`, `erase_region`, `paint_pixel`, `flood_fill`, `export_sprite`) aplicadas sobre la selección activa (`M`) o el lienzo completo, preservando la coherencia píxel a píxel del sprite.
+
+## 4. Convenciones y contratos importantes
 
 - **Alfa binario**: las salidas del pipeline garantizan píxeles con alfa estrictamente `0` o `255` (sin semitransparencias residuales).
 - **Convención de nombres Unity**:
@@ -67,7 +78,7 @@ Definido en `Cargo.toml` (Rust edition 2021, resolver 2, licencia MIT):
   - `bundle.active` está en `false` (pensado para ejecución directa con `cargo run -p pixelar-r`; activar al empaquetar instaladores).
   - `security.csp` está en `null` (revisar antes de distribuir builds de producción; actualmente la UI carga Tailwind y fuentes desde CDN).
 
-## 4. Verificación y pruebas
+## 5. Verificación y pruebas
 
 - Tests unitarios y benchmarks en `crates/pixelar-core/src/lib.rs`:
   - `flood_fill_protects_interior_matching_background`
