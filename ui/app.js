@@ -1219,6 +1219,7 @@ $('btn-open-folder').onclick = async () => {
 };
 
 $('mode-single-btn').onclick = () => {
+  if (state.mode === 'sheet') syncActiveFrameFromCanvas();
   stopAnimation();
   stopParallaxPreview();
   const wasBg = state.mode === 'background';
@@ -1231,15 +1232,30 @@ $('mode-single-btn').onclick = () => {
     state.cfg.max_colors = 24;
   }
   syncUiFromConfig();
-  if (state.hasImage) scheduleProcess(5);
+  if (wasBg && state.hasImage) scheduleProcess(5);
   else redraw();
 };
 
 $('mode-sheet-btn').onclick = () => {
   stopParallaxPreview();
+  const wasSingle = state.mode === 'single';
   applyModeUi('sheet');
   state.cfg.is_background_mode = false;
   syncUiFromConfig();
+  // Puente bidireccional: si vienes de Sprite Individual con un sprite en el lienzo, conviértelo en Frame 1
+  if (wasSingle && state.rgba && state.imgW > 0 && state.imgH > 0) {
+    if (!state.frames.length) {
+      state.frames = [{ w: state.imgW, h: state.imgH, rgba: new Uint8ClampedArray(state.rgba) }];
+      state.animIdx = 0;
+      updateSheetMetadata();
+      loadAnimFrame(0, false);
+      $('lbl-rust-status').textContent = '● Sprite actual cargado como Frame 1 / 1 (usa + Antes / + Después / Duplicar)';
+    } else if (state.frames[state.animIdx] && state.frames[state.animIdx].w === state.imgW && state.frames[state.animIdx].h === state.imgH) {
+      state.frames[state.animIdx].rgba = new Uint8ClampedArray(state.rgba);
+      updateSheetMetadata();
+      loadAnimFrame(state.animIdx, false);
+    }
+  }
 };
 
 $('mode-bg-btn').onclick = () => {
@@ -1606,10 +1622,126 @@ $('tab-chat-ia').onclick = () => {
   $('tab-chat-ia').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded bg-primary text-on-primary text-xs font-semibold';
   $('tab-inspector').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface text-xs font-semibold';
 };
-$('btn-prev-frame').onclick = () => { stopAnimation(); loadAnimFrame(state.animIdx - 1); };
-$('btn-next-frame').onclick = () => { stopAnimation(); loadAnimFrame(state.animIdx + 1); };
-$('btn-play-pause').onclick = () => { state.animTimer ? stopAnimation() : startAnimation(); };
+function updateSheetMetadata() {
+  const n = state.frames.length;
+  if (n === 0) {
+    $('lbl-frame-counter').textContent = 'Frame 0 / 0';
+    return;
+  }
+  const fw = state.frames[0].w;
+  const fh = state.frames[0].h;
+  const baseName = state.unityFilename
+    .replace(/_sheet_\d+x\d+\.png$/i, '')
+    .replace(/_\d+x\d+\.png$/i, '')
+    .replace(/\.png$/i, '') || 'spr_anim';
+  state.unityFilename = `${baseName}_sheet_${n}x1.png`;
+  $('canvas-empty-hint').classList.add('hidden');
+  $('lbl-canvas-meta').textContent = `${n} frames • ${fw * n}×${fh} px • PPU ${state.cfg.pixels_per_unit}`;
+  $('lbl-unity-name').textContent = `Unity: ${state.unityFilename}`;
+  $('lbl-frame-counter').textContent = `Frame ${state.animIdx + 1} / ${n}`;
+  setExportEnabled(true);
+}
+
+function insertBlankFrame(offsetAfter) {
+  stopAnimation();
+  syncActiveFrameFromCanvas();
+  const w = state.frames[0]?.w || state.imgW || state.cfg.target_width || 64;
+  const h = state.frames[0]?.h || state.imgH || state.cfg.target_height || 64;
+  const newFrame = { w, h, rgba: new Uint8ClampedArray(w * h * 4) };
+  const insertAt = state.frames.length === 0
+    ? 0
+    : Math.max(0, Math.min(state.frames.length, state.animIdx + (offsetAfter ? 1 : 0)));
+  state.frames.splice(insertAt, 0, newFrame);
+  state.animIdx = insertAt;
+  updateSheetMetadata();
+  loadAnimFrame(insertAt, state.frames.length === 1);
+  $('lbl-rust-status').textContent = `● Frame vacío insertado en posición ${insertAt + 1} / ${state.frames.length}`;
+}
+
+function duplicateCurrentFrame() {
+  stopAnimation();
+  syncActiveFrameFromCanvas();
+  if (!state.frames.length) {
+    insertBlankFrame(true);
+    return;
+  }
+  const cur = state.frames[state.animIdx];
+  const copy = { w: cur.w, h: cur.h, rgba: new Uint8ClampedArray(cur.rgba) };
+  const insertAt = state.animIdx + 1;
+  state.frames.splice(insertAt, 0, copy);
+  state.animIdx = insertAt;
+  updateSheetMetadata();
+  loadAnimFrame(insertAt, false);
+  $('lbl-rust-status').textContent = `● Frame duplicado en posición ${insertAt + 1} / ${state.frames.length}`;
+}
+
+async function importImageAsFrame() {
+  stopAnimation();
+  syncActiveFrameFromCanvas();
+  const path = await dialog().open({
+    multiple: false,
+    filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+  });
+  if (!path) return;
+  try {
+    const fw = state.frames[0]?.w || state.cfg.target_width || 64;
+    const fh = state.frames[0]?.h || state.cfg.target_height || 64;
+    $('lbl-rust-status').textContent = '● Importando imagen como frame...';
+    await invoke('open_image_file', { path });
+    const frameCfg = { ...state.cfg, target_width: fw, target_height: fh, is_background_mode: false };
+    const res = await invoke('process_current_image', { cfg: frameCfg });
+    const newFrame = { w: res.width, h: res.height, rgba: b64ToBytes(res.rgba_b64) };
+    const insertAt = state.frames.length === 0 ? 0 : state.animIdx + 1;
+    state.frames.splice(insertAt, 0, newFrame);
+    state.animIdx = insertAt;
+    updateSheetMetadata();
+    loadAnimFrame(insertAt, state.frames.length === 1);
+    refreshSpritePaletteFromCanvas();
+    $('lbl-rust-status').textContent = `✓ Imagen agregada como Frame ${insertAt + 1} / ${state.frames.length}`;
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ Error importando frame: ${err}`;
+  }
+}
+
+function moveCurrentFrame(delta) {
+  stopAnimation();
+  syncActiveFrameFromCanvas();
+  const n = state.frames.length;
+  const target = state.animIdx + delta;
+  if (n < 2 || target < 0 || target >= n) return;
+  const tmp = state.frames[state.animIdx];
+  state.frames[state.animIdx] = state.frames[target];
+  state.frames[target] = tmp;
+  state.animIdx = target;
+  updateSheetMetadata();
+  loadAnimFrame(target, false);
+  $('lbl-rust-status').textContent = `● Frame movido a posición ${target + 1} / ${n}`;
+}
+
+function deleteCurrentFrame() {
+  stopAnimation();
+  if (state.frames.length <= 1) {
+    $('lbl-rust-status').textContent = '○ Debe quedar al menos 1 frame en el Sprite Sheet';
+    return;
+  }
+  state.frames.splice(state.animIdx, 1);
+  if (state.animIdx >= state.frames.length) state.animIdx = state.frames.length - 1;
+  updateSheetMetadata();
+  loadAnimFrame(state.animIdx, false);
+  $('lbl-rust-status').textContent = `● Frame eliminado (${state.frames.length} restantes)`;
+}
+
+$('btn-prev-frame').onclick = () => { stopAnimation(); syncActiveFrameFromCanvas(); loadAnimFrame(state.animIdx - 1); };
+$('btn-next-frame').onclick = () => { stopAnimation(); syncActiveFrameFromCanvas(); loadAnimFrame(state.animIdx + 1); };
+$('btn-play-pause').onclick = () => { syncActiveFrameFromCanvas(); state.animTimer ? stopAnimation() : startAnimation(); };
 $('sel-fps').onchange = () => { if (state.animTimer) startAnimation(); };
+$('btn-add-frame-before').onclick = () => insertBlankFrame(false);
+$('btn-add-frame-after').onclick = () => insertBlankFrame(true);
+$('btn-dup-frame').onclick = duplicateCurrentFrame;
+$('btn-import-frame').onclick = importImageAsFrame;
+$('btn-move-frame-left').onclick = () => moveCurrentFrame(-1);
+$('btn-move-frame-right').onclick = () => moveCurrentFrame(1);
+$('btn-del-frame').onclick = deleteCurrentFrame;
 
 // Presets
 $('sel-preset').onchange = async () => {

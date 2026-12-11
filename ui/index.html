@@ -421,12 +421,21 @@
       </div>
 
       <!-- Animation Bar (Sprite Sheet mode only) -->
-      <div id="anim-bar" class="hidden border-t border-outline-variant bg-surface-container-low px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+      <div id="anim-bar" class="hidden border-t border-outline-variant bg-surface-container-low px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div class="flex items-center gap-1.5">
-          <button id="btn-prev-frame" type="button" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">◀</button>
-          <button id="btn-play-pause" type="button" class="px-3 py-1 rounded bg-primary text-on-primary text-xs font-semibold">▶ Reproducir</button>
-          <button id="btn-next-frame" type="button" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">▶</button>
-          <span id="lbl-frame-counter" class="font-mono text-xs text-on-surface ml-2">Frame 0 / 0</span>
+          <button id="btn-prev-frame" type="button" title="Frame anterior" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">◀</button>
+          <button id="btn-play-pause" type="button" class="px-2.5 py-1 rounded bg-primary text-on-primary text-xs font-semibold">▶ Reproducir</button>
+          <button id="btn-next-frame" type="button" title="Frame siguiente" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">▶</button>
+          <span id="lbl-frame-counter" class="font-mono text-xs text-on-surface ml-1">Frame 0 / 0</span>
+        </div>
+        <div class="flex items-center gap-1 flex-wrap">
+          <button id="btn-add-frame-before" type="button" title="Insertar frame vacío antes del actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface hover:border-primary">+ Antes</button>
+          <button id="btn-add-frame-after" type="button" title="Insertar frame vacío después del actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface hover:border-primary">+ Después</button>
+          <button id="btn-dup-frame" type="button" title="Duplicar frame actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-primary hover:border-primary">Duplicar</button>
+          <button id="btn-import-frame" type="button" title="Importar imagen y añadir como frame después del actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-secondary hover:border-secondary">+ Img</button>
+          <button id="btn-move-frame-left" type="button" title="Mover frame actual hacia atrás" class="px-1.5 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] text-on-surface-variant hover:text-primary">←</button>
+          <button id="btn-move-frame-right" type="button" title="Mover frame actual hacia adelante" class="px-1.5 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] text-on-surface-variant hover:text-primary">→</button>
+          <button id="btn-del-frame" type="button" title="Eliminar frame actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-error hover:border-primary">✕</button>
         </div>
         <div class="flex items-center gap-1.5">
           <span class="text-xs text-on-surface-variant">FPS:</span>
