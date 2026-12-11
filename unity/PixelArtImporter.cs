@@ -46,9 +46,10 @@ public class PixelArtImporter : AssetPostprocessor
         importer.textureCompression = TextureImporterCompression.Uncompressed;
         importer.mipmapEnabled = false;
         importer.alphaIsTransparency = true;
-        importer.wrapMode = TextureWrapMode.Clamp;
-
         string fileNameNoExt = Path.GetFileNameWithoutExtension(assetPath);
+        bool isTileable = fileNameNoExt.EndsWith("_tile", StringComparison.OrdinalIgnoreCase);
+        importer.wrapMode = isTileable ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+
         Match sheetMatch = SheetPattern.Match(fileNameNoExt);
 
         if (sheetMatch.Success)
@@ -68,6 +69,9 @@ public class PixelArtImporter : AssetPostprocessor
     private static void ApplySingleSpritePivot(TextureImporter importer, string fileNameNoExt)
     {
         bool isCenteredItem =
+            fileNameNoExt.StartsWith("bg_", StringComparison.OrdinalIgnoreCase) ||
+            fileNameNoExt.IndexOf("background", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            fileNameNoExt.IndexOf("landscape", StringComparison.OrdinalIgnoreCase) >= 0 ||
             fileNameNoExt.IndexOf("item", StringComparison.OrdinalIgnoreCase) >= 0 ||
             fileNameNoExt.IndexOf("icon", StringComparison.OrdinalIgnoreCase) >= 0 ||
             fileNameNoExt.IndexOf("proj", StringComparison.OrdinalIgnoreCase) >= 0;

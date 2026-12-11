@@ -70,6 +70,10 @@ El Copiloto IA de PIXELAR-R es **estrictamente personal por usuario (BYOK)** y *
   - Archivo JSON versionado (`version: 1`) con PNGs embebidos en Base64 (sin pérdida) que conserva el sprite editado exacto (o todos los frames en modo Sprite Sheet), el objeto `PixelarConfig` completo, la referencia opcional a la imagen original (`source_path`) y el estado del editor (colores, pincel, grilla, FPS).
   - Expuesto vía `save_project_file` (`Ctrl+S` / botón **Guardar proyecto**) y `load_project_file` (integrado en **Abrir...** y **Archivos Recientes** sin sobrescribir ediciones manuales).
 - **Alfa binario**: las salidas del pipeline garantizan píxeles con alfa estrictamente `0` o `255` (sin semitransparencias residuales).
+- **Modo Paisaje / Fondo (`pixelize_background` + Bayer dithering)**:
+  - Tercer modo en la barra superior (`Sprite Individual` | `Sprite Sheet` | `Paisaje / Fondo`), 100% opaco sin recorte de fondo ni contorno.
+  - Resoluciones 16:9 estándar (`320×180`, `480×270`, `640×360`, Custom hasta 1280px), encuadre `Cover` / `Contain` / `Stretch`, **Bayer Dithering ordenado (`2×2` / `4×4`)** con intensidad `0–100%`, y vista previa en vivo de repetición horizontal (**Tile X**).
+  - Convención Unity: `bg_<nombre>_<W>x<H>.png` (o `*_tile.png` → `PixelArtImporter.cs` aplica pivote `Center` y `WrapMode = Repeat` automáticamente).
 - **Convención de nombres Unity**:
   - Sprites individuales: `spr_<nombre>_<W>x<H>.png` (pivote `Center` si el nombre contiene `item`, `icon` o `proj`; `BottomCenter` en caso contrario).
   - Sprite sheets: `spr_<nombre>_sheet_<N>x1.png` (cortados automáticamente en `N` columnas × `1` fila con pivote `BottomCenter`).

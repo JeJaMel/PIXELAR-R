@@ -58,6 +58,34 @@ impl Default for OutlineMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DitherMode {
+    None,
+    Bayer2x2,
+    Bayer4x4,
+}
+
+impl Default for DitherMode {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundFitMode {
+    Cover,
+    Contain,
+    Stretch,
+}
+
+impl Default for BackgroundFitMode {
+    fn default() -> Self {
+        Self::Cover
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PixelarConfig {
@@ -84,6 +112,12 @@ pub struct PixelarConfig {
     pub adjust_colors: bool,
     pub contrast: i32,
     pub saturation: i32,
+
+    pub is_background_mode: bool,
+    pub bg_fit_mode: BackgroundFitMode,
+    pub dither_mode: DitherMode,
+    pub dither_strength: u8,
+    pub tileable_x: bool,
 }
 
 impl Default for PixelarConfig {
@@ -109,6 +143,11 @@ impl Default for PixelarConfig {
             adjust_colors: false,
             contrast: 0,
             saturation: 0,
+            is_background_mode: false,
+            bg_fit_mode: BackgroundFitMode::Cover,
+            dither_mode: DitherMode::None,
+            dither_strength: 35,
+            tileable_x: false,
         }
     }
 }

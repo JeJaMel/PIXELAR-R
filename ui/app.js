@@ -74,6 +74,11 @@ const state = {
     adjust_colors: false,
     contrast: 0,
     saturation: 0,
+    is_background_mode: false,
+    bg_fit_mode: 'cover',
+    dither_mode: 'none',
+    dither_strength: 35,
+    tileable_x: false,
   },
 };
 
@@ -162,7 +167,29 @@ function redraw() {
   const dh = state.imgH * z;
 
   ctx.imageSmoothingEnabled = false;
+  // Vista previa de repetición horizontal (Tile X) para fondos / side-scrollers
+  if (state.mode === 'background' && state.cfg.tileable_x) {
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    ctx.drawImage(offCanvas, dx - dw, dy, dw, dh);
+    ctx.drawImage(offCanvas, dx + dw, dy, dw, dh);
+    ctx.restore();
+  }
   ctx.drawImage(offCanvas, dx, dy, dw, dh);
+
+  if (state.mode === 'background' && state.cfg.tileable_x) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(78, 222, 163, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(dx + 0.5, dy);
+    ctx.lineTo(dx + 0.5, dy + dh);
+    ctx.moveTo(dx + dw + 0.5, dy);
+    ctx.lineTo(dx + dw + 0.5, dy + dh);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Pixel grid overlay
   if (state.showGrid && z >= 4) {
@@ -461,7 +488,7 @@ function normalizePathKey(p) {
 }
 
 function scheduleProcess(delay = 35) {
-  if (state.mode === 'single' && !state.hasImage) return;
+  if ((state.mode === 'single' || state.mode === 'background') && !state.hasImage) return;
   if (state.mode === 'sheet' && !state.sheetSourcePath) return;
   clearTimeout(renderTimer);
   renderTimer = setTimeout(runRustProcess, delay);
@@ -470,7 +497,7 @@ function scheduleProcess(delay = 35) {
 async function runRustProcess() {
   const seq = ++processSeq;
   try {
-    if (state.mode === 'single') {
+    if (state.mode === 'single' || state.mode === 'background') {
       const res = await invoke('process_current_image', { cfg: state.cfg });
       if (seq !== processSeq) return;
       const sizeChanged = state.imgW !== res.width || state.imgH !== res.height;
@@ -539,7 +566,7 @@ function stopAnimation() {
 }
 
 function buildExportRgbaPayload() {
-  if (state.mode === 'single') {
+  if (state.mode === 'single' || state.mode === 'background') {
     return { width: state.imgW, height: state.imgH, rgba_b64: bytesToB64(state.rgba) };
   }
   const fw = state.frames[0].w, fh = state.frames[0].h;
@@ -689,6 +716,32 @@ function syncUiFromConfig() {
   $('val-contrast').textContent = (state.cfg.contrast > 0 ? '+' : '') + (state.cfg.contrast || 0);
   $('rng-saturation').value = state.cfg.saturation || 0;
   $('val-saturation').textContent = (state.cfg.saturation > 0 ? '+' : '') + (state.cfg.saturation || 0);
+  $('chk-tile-x').checked = !!state.cfg.tileable_x;
+  $('rng-dither-strength').value = state.cfg.dither_strength ?? 35;
+  $('val-dither-strength').textContent = `${state.cfg.dither_strength ?? 35}%`;
+  $('dither-strength-wrap').classList.toggle('hidden', (state.cfg.dither_mode || 'none') === 'none');
+
+  document.querySelectorAll('.bg-size-btn').forEach((b) => {
+    const bw = Number(b.dataset.bgW);
+    const bh = Number(b.dataset.bgH);
+    const isPreset = [
+      [320, 180],
+      [480, 270],
+      [640, 360],
+    ].some(([w, h]) => state.cfg.target_width === w && state.cfg.target_height === h);
+    const active = b.dataset.bgW === 'custom'
+      ? !isPreset
+      : (bw === state.cfg.target_width && bh === state.cfg.target_height);
+    b.className = `bg-size-btn py-1 rounded font-mono text-[10px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.bg-fit-btn').forEach((b) => {
+    const active = b.dataset.bgFit === (state.cfg.bg_fit_mode || 'cover');
+    b.className = `bg-fit-btn py-1 rounded text-[11px] ${active ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.dither-btn').forEach((b) => {
+    const active = b.dataset.dither === (state.cfg.dither_mode || 'none');
+    b.className = `dither-btn py-1 rounded text-[11px] ${active ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
 
   document.querySelectorAll('.size-btn').forEach((b) => {
     const match = Number(b.dataset.size) === state.cfg.target_width && state.cfg.target_width === state.cfg.target_height;
@@ -716,16 +769,33 @@ function syncUiFromConfig() {
 function applyModeUi(mode) {
   state.mode = mode;
   const isSheet = mode === 'sheet';
-  $('mode-single-btn').className = isSheet
-    ? 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors'
-    : 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
-  $('mode-sheet-btn').className = isSheet
-    ? 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors'
-    : 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+  const isBg = mode === 'background';
+  const activeCls = 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
+  const idleCls = 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+
+  $('mode-single-btn').className = mode === 'single' ? activeCls : idleCls;
+  $('mode-sheet-btn').className = isSheet ? activeCls : idleCls;
+  $('mode-bg-btn').className = isBg ? activeCls : idleCls;
+
   $('btn-open-image').classList.toggle('hidden', isSheet);
   $('btn-open-strip').classList.toggle('hidden', !isSheet);
   $('btn-open-folder').classList.toggle('hidden', !isSheet);
   $('anim-bar').classList.toggle('hidden', !isSheet);
+
+  $('sprite-size-presets').classList.toggle('hidden', isBg);
+  $('bg-size-presets').classList.toggle('hidden', !isBg);
+  $('sec-bg-removal').classList.toggle('hidden', isBg);
+  $('sec-landscape').classList.toggle('hidden', !isBg);
+  $('sec-outline-wrap').classList.toggle('hidden', isBg);
+  $('sec-orphans-wrap').classList.toggle('hidden', isBg);
+  $('sec-dither-wrap').classList.toggle('hidden', !isBg);
+  $('sec-sprite-frame-wrap').classList.toggle('hidden', isBg);
+
+  $('lbl-center-title').textContent = isBg
+    ? 'Editor Paisaje / Fondo'
+    : isSheet
+      ? 'Editor Animado'
+      : 'Editor Pixel Art';
 }
 
 async function openProjectByPath(path) {
@@ -737,7 +807,7 @@ async function openProjectByPath(path) {
   try {
     const res = await invoke('load_project_file', { path });
     stopAnimation();
-    applyModeUi(res.mode === 'sheet' ? 'sheet' : 'single');
+    applyModeUi(res.mode === 'sheet' ? 'sheet' : res.mode === 'background' ? 'background' : 'single');
     state.currentProjectPath = res.path;
     state.cfg = { ...state.cfg, ...res.config };
     state.unityFilename = res.unity_filename || 'spr_sprite_64x64.png';
@@ -850,7 +920,7 @@ async function openImageByPath(path) {
   }
   if (isOpeningFile) return;
   isOpeningFile = true;
-  applyModeUi('single');
+  if (state.mode === 'sheet') applyModeUi('single');
   state.currentProjectPath = null;
   showView('editor');
   $('lbl-rust-status').textContent = '● Cargando imagen...';
@@ -1066,26 +1136,83 @@ $('btn-open-folder').onclick = async () => {
 };
 
 $('mode-single-btn').onclick = () => {
-  state.mode = 'single';
   stopAnimation();
-  $('mode-single-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
-  $('mode-sheet-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
-  $('btn-open-image').classList.remove('hidden');
-  $('btn-open-strip').classList.add('hidden');
-  $('btn-open-folder').classList.add('hidden');
-  $('anim-bar').classList.add('hidden');
-  $('lbl-center-title').textContent = 'Editor Pixel Art';
+  const wasBg = state.mode === 'background';
+  applyModeUi('single');
+  state.cfg.is_background_mode = false;
+  if (wasBg) {
+    state.cfg.target_width = 64;
+    state.cfg.target_height = 64;
+    state.cfg.dither_mode = 'none';
+    state.cfg.max_colors = 24;
+  }
+  syncUiFromConfig();
+  if (state.hasImage) scheduleProcess(5);
+  else redraw();
 };
 
 $('mode-sheet-btn').onclick = () => {
-  state.mode = 'sheet';
-  $('mode-sheet-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
-  $('mode-single-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
-  $('btn-open-image').classList.add('hidden');
-  $('btn-open-strip').classList.remove('hidden');
-  $('btn-open-folder').classList.remove('hidden');
-  $('anim-bar').classList.remove('hidden');
-  $('lbl-center-title').textContent = 'Editor Animado';
+  applyModeUi('sheet');
+  state.cfg.is_background_mode = false;
+  syncUiFromConfig();
+};
+
+$('mode-bg-btn').onclick = () => {
+  stopAnimation();
+  const wasNotBg = state.mode !== 'background';
+  applyModeUi('background');
+  state.cfg.is_background_mode = true;
+  if (wasNotBg && state.cfg.target_width <= 128 && state.cfg.target_height <= 128) {
+    state.cfg.target_width = 320;
+    state.cfg.target_height = 180;
+    state.cfg.dither_mode = 'bayer4x4';
+    state.cfg.dither_strength = 35;
+    state.cfg.max_colors = 32;
+  }
+  syncUiFromConfig();
+  if (state.hasImage) scheduleProcess(5);
+  else redraw();
+};
+
+document.querySelectorAll('.bg-size-btn').forEach((b) => {
+  b.onclick = () => {
+    if (b.dataset.bgW !== 'custom') {
+      state.cfg.target_width = Number(b.dataset.bgW);
+      state.cfg.target_height = Number(b.dataset.bgH);
+      syncUiFromConfig();
+      scheduleProcess();
+    } else {
+      $('inp-width').focus();
+    }
+  };
+});
+
+document.querySelectorAll('.bg-fit-btn').forEach((b) => {
+  b.onclick = () => {
+    state.cfg.bg_fit_mode = b.dataset.bgFit;
+    syncUiFromConfig();
+    scheduleProcess();
+  };
+});
+
+document.querySelectorAll('.dither-btn').forEach((b) => {
+  b.onclick = () => {
+    state.cfg.dither_mode = b.dataset.dither;
+    syncUiFromConfig();
+    scheduleProcess();
+  };
+});
+
+$('rng-dither-strength').oninput = () => {
+  state.cfg.dither_strength = Number($('rng-dither-strength').value);
+  $('val-dither-strength').textContent = `${state.cfg.dither_strength}%`;
+  scheduleProcess();
+};
+
+$('chk-tile-x').onchange = () => {
+  state.cfg.tileable_x = $('chk-tile-x').checked;
+  if (state.hasImage) scheduleProcess(5);
+  else redraw();
 };
 
 $('btn-save-project').onclick = () => saveProject(false);
@@ -1139,8 +1266,8 @@ document.querySelectorAll('.size-btn').forEach((b) => {
     }
   };
 });
-$('inp-width').onchange = () => { state.cfg.target_width = Math.max(4, Math.min(512, Number($('inp-width').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
-$('inp-height').onchange = () => { state.cfg.target_height = Math.max(4, Math.min(512, Number($('inp-height').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
+$('inp-width').onchange = () => { state.cfg.target_width = Math.max(4, Math.min(1280, Number($('inp-width').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
+$('inp-height').onchange = () => { state.cfg.target_height = Math.max(4, Math.min(1280, Number($('inp-height').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
 $('chk-remove-bg').onchange = () => { state.cfg.remove_background = $('chk-remove-bg').checked; scheduleProcess(); };
 $('rng-tolerance').oninput = () => { state.cfg.bg_tolerance = Number($('rng-tolerance').value); $('val-tolerance').textContent = state.cfg.bg_tolerance; scheduleProcess(); };
 $('chk-despill').onchange = () => { state.cfg.despill = $('chk-despill').checked; scheduleProcess(); };
@@ -1237,6 +1364,11 @@ $('sel-preset').onchange = async () => {
   const name = $('sel-preset').value;
   if (!name) return;
   state.cfg = await invoke('load_preset_file', { name });
+  if (state.cfg.is_background_mode) {
+    applyModeUi('background');
+  } else if (state.mode === 'background') {
+    applyModeUi('single');
+  }
   syncUiFromConfig();
   scheduleProcess(5);
 };
@@ -1248,12 +1380,33 @@ $('btn-save-preset').onclick = async () => {
   $('sel-preset').value = name;
 };
 $('btn-reset-cfg').onclick = () => {
+  const isBg = state.mode === 'background';
   state.cfg = {
-    target_width: 64, target_height: 64, pixels_per_unit: 64, alignment: 'bottom_center',
-    padding: 0, remove_background: true, bg_mode: 'flood_fill', bg_tolerance: 30,
-    despill: true, erode_edges: 0, remove_interior_holes: false, sampling_mode: 'auto_grid',
-    alpha_threshold: 110, max_colors: 24, palette_path: null, outline_mode: 'none',
-    cleanup_orphans: false, adjust_colors: false, contrast: 0, saturation: 0,
+    target_width: isBg ? 320 : 64,
+    target_height: isBg ? 180 : 64,
+    pixels_per_unit: 64,
+    alignment: isBg ? 'center' : 'bottom_center',
+    padding: 0,
+    remove_background: !isBg,
+    bg_mode: 'flood_fill',
+    bg_tolerance: 30,
+    despill: !isBg,
+    erode_edges: 0,
+    remove_interior_holes: false,
+    sampling_mode: isBg ? 'dominant' : 'auto_grid',
+    alpha_threshold: 110,
+    max_colors: isBg ? 32 : 24,
+    palette_path: null,
+    outline_mode: 'none',
+    cleanup_orphans: false,
+    adjust_colors: false,
+    contrast: 0,
+    saturation: 0,
+    is_background_mode: isBg,
+    bg_fit_mode: 'cover',
+    dither_mode: isBg ? 'bayer4x4' : 'none',
+    dither_strength: 35,
+    tileable_x: false,
   };
   syncUiFromConfig();
   scheduleProcess(5);

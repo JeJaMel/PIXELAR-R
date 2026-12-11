@@ -264,12 +264,15 @@
       </div>
 
       <!-- Mode Switcher -->
-      <div role="tablist" class="grid grid-cols-2 p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5">
+      <div role="tablist" class="grid grid-cols-3 p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5">
         <button id="mode-single-btn" type="button" class="px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors">
           Sprite Individual
         </button>
         <button id="mode-sheet-btn" type="button" class="px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors">
           Sprite Sheet
+        </button>
+        <button id="mode-bg-btn" type="button" class="px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors">
+          Paisaje / Fondo
         </button>
       </div>
 
@@ -517,27 +520,33 @@
         <!-- 1. Lienzo & Resolución -->
         <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
           <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">LIENZO &amp; RESOLUCIÓN</h3>
-          <div class="grid grid-cols-5 gap-1">
+          <div id="sprite-size-presets" class="grid grid-cols-5 gap-1">
             <button data-size="16" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">16</button>
             <button data-size="32" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">32</button>
             <button data-size="64" class="size-btn py-1 rounded bg-primary text-on-primary font-mono text-[11px] font-bold">64</button>
             <button data-size="128" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">128</button>
             <button data-size="custom" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Custom</button>
           </div>
+          <div id="bg-size-presets" class="hidden grid grid-cols-4 gap-1">
+            <button data-bg-w="320" data-bg-h="180" class="bg-size-btn py-1 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">320×180</button>
+            <button data-bg-w="480" data-bg-h="270" class="bg-size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">480×270</button>
+            <button data-bg-w="640" data-bg-h="360" class="bg-size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">640×360</button>
+            <button data-bg-w="custom" data-bg-h="custom" class="bg-size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Custom</button>
+          </div>
           <div class="grid grid-cols-2 gap-2">
             <label class="flex items-center gap-1.5 text-xs text-on-surface-variant">
               <span>Ancho</span>
-              <input id="inp-width" type="number" min="4" max="512" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
+              <input id="inp-width" type="number" min="4" max="1280" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
             </label>
             <label class="flex items-center gap-1.5 text-xs text-on-surface-variant">
               <span>Alto</span>
-              <input id="inp-height" type="number" min="4" max="512" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
+              <input id="inp-height" type="number" min="4" max="1280" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
             </label>
           </div>
         </section>
 
-        <!-- 2. Fondo & Bordes -->
-        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+        <!-- 2. Fondo & Bordes (Sprite / Sheet) -->
+        <section id="sec-bg-removal" class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
           <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">FONDO &amp; BORDES</h3>
           <label class="flex items-center justify-between text-xs">
             <span>Remover fondo</span>
@@ -567,6 +576,23 @@
               <button data-erode="3" class="erode-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">3</button>
             </div>
           </div>
+        </section>
+
+        <!-- 2B. Paisaje & Encuadre (solo modo Paisaje / Fondo) -->
+        <section id="sec-landscape" class="hidden rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">PAISAJE &amp; ENCUADRE</h3>
+          <div class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Ajuste al lienzo</span>
+            <div class="grid grid-cols-3 gap-1">
+              <button data-bg-fit="cover" class="bg-fit-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Cover</button>
+              <button data-bg-fit="contain" class="bg-fit-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Contain</button>
+              <button data-bg-fit="stretch" class="bg-fit-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Stretch</button>
+            </div>
+          </div>
+          <label class="flex items-center justify-between text-xs">
+            <span>Repetible horizontal (Tile X)</span>
+            <input id="chk-tile-x" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+          </label>
         </section>
 
         <!-- 3. Pixelado & Color -->
@@ -605,7 +631,7 @@
               <option value="64">64 colores</option>
             </select>
           </label>
-          <div class="flex flex-col gap-1 text-xs">
+          <div id="sec-outline-wrap" class="flex flex-col gap-1 text-xs">
             <span class="text-on-surface-variant">Contorno 1 px (Outline)</span>
             <div class="grid grid-cols-3 gap-1">
               <button data-outline="none" class="outline-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Ninguno</button>
@@ -614,8 +640,24 @@
             </div>
           </div>
 
+          <div id="sec-dither-wrap" class="hidden flex flex-col gap-1.5 text-xs">
+            <span class="text-on-surface-variant">Dithering (Degradados)</span>
+            <div class="grid grid-cols-3 gap-1">
+              <button data-dither="none" class="dither-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Ninguno</button>
+              <button data-dither="bayer2x2" class="dither-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Bayer 2×2</button>
+              <button data-dither="bayer4x4" class="dither-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Bayer 4×4</button>
+            </div>
+            <div id="dither-strength-wrap" class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Intensidad dithering</span>
+                <span id="val-dither-strength" class="font-mono text-primary">35%</span>
+              </div>
+              <input id="rng-dither-strength" type="range" min="0" max="100" value="35" class="w-full accent-primary">
+            </div>
+          </div>
+
           <div class="h-px bg-outline-variant/60 my-0.5"></div>
-          <label class="flex items-center justify-between text-xs">
+          <label id="sec-orphans-wrap" class="flex items-center justify-between text-xs">
             <span>Limpiar píxeles sueltos (1×1)</span>
             <input id="chk-cleanup-orphans" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
           </label>
@@ -644,16 +686,18 @@
         <!-- 4. Encuadre & Unity -->
         <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
           <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">ENCUADRE &amp; UNITY 6</h3>
-          <div class="grid grid-cols-2 gap-1">
-            <button data-align="bottom_center" class="align-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Bottom-Center</button>
-            <button data-align="center" class="align-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Center</button>
-          </div>
-          <div class="flex flex-col gap-1">
-            <div class="flex justify-between text-xs">
-              <span class="text-on-surface-variant">Padding</span>
-              <span id="val-padding" class="font-mono text-primary">0 px</span>
+          <div id="sec-sprite-frame-wrap" class="flex flex-col gap-2">
+            <div class="grid grid-cols-2 gap-1">
+              <button data-align="bottom_center" class="align-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Bottom-Center</button>
+              <button data-align="center" class="align-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Center</button>
             </div>
-            <input id="rng-padding" type="range" min="0" max="8" value="0" class="w-full accent-primary">
+            <div class="flex flex-col gap-1">
+              <div class="flex justify-between text-xs">
+                <span class="text-on-surface-variant">Padding</span>
+                <span id="val-padding" class="font-mono text-primary">0 px</span>
+              </div>
+              <input id="rng-padding" type="range" min="0" max="8" value="0" class="w-full accent-primary">
+            </div>
           </div>
           <div class="flex items-center justify-between text-xs">
             <span class="text-on-surface-variant">Unity PPU</span>

@@ -10,7 +10,7 @@ use pixelar_core::{
     batch::process_batch_parallel,
     config::PixelarConfig,
     pipeline::{build_unity_filename, export_png, frame_sprite},
-    pixelize::pixelize_sprite_configured,
+    pixelize::{pixelize_background, pixelize_sprite_configured},
     presets::{load_preset, save_preset},
     spritesheet::{
         build_spritesheet_filename, extract_frames_from_strip, process_folder_to_spritesheet,
@@ -288,6 +288,11 @@ async fn process_current_image(
     let cfg_clone = cfg.clone();
     let (fresh_bg, result) =
         tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            if cfg_clone.is_background_mode {
+                let result = pixelize_background(&src_img, &cfg_clone)?;
+                return Ok((None, result));
+            }
+
             let (cleaned, computed_bg) = match cached_bg {
                 Some(img) => (img, None),
                 None => {
@@ -341,7 +346,8 @@ async fn process_current_image(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("sprite");
-    let unity_filename = build_unity_filename(src_name, &cfg, "spr");
+    let prefix = if cfg.is_background_mode { "bg" } else { "spr" };
+    let unity_filename = build_unity_filename(src_name, &cfg, prefix);
 
     Ok(ProcessResponse {
         width: result.width(),

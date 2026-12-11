@@ -2,7 +2,7 @@
 
 use crate::background::remove_solid_background;
 use crate::config::{Alignment, PixelarConfig};
-use crate::pixelize::pixelize_sprite_configured;
+use crate::pixelize::{pixelize_background, pixelize_sprite_configured};
 use image::{ImageFormat, RgbaImage};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,15 @@ pub fn build_unity_filename(source_name: &str, cfg: &PixelarConfig, prefix: &str
         base.to_string()
     };
 
-    format!("{full_base}_{}x{}.png", cfg.target_width, cfg.target_height)
+    let tile_suffix = if cfg.is_background_mode && cfg.tileable_x {
+        "_tile"
+    } else {
+        ""
+    };
+    format!(
+        "{full_base}_{}x{}{tile_suffix}.png",
+        cfg.target_width, cfg.target_height
+    )
 }
 
 /// Exporta un sprite RGBA como PNG sin pérdida.
@@ -91,6 +99,10 @@ pub fn export_png(image: &RgbaImage, output_path: &Path) -> Result<PathBuf, Stri
 
 /// Ejecuta el pipeline completo sobre una imagen RGBA y devuelve el sprite final.
 pub fn process_image(image: &RgbaImage, cfg: &PixelarConfig) -> Result<RgbaImage, String> {
+    if cfg.is_background_mode {
+        return pixelize_background(image, cfg);
+    }
+
     let cleaned = if cfg.remove_background {
         remove_solid_background(
             image,

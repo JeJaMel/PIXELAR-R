@@ -13,6 +13,4 @@ license = "MIT"
 # Keep image decoding/processing fast even in `cargo run` debug builds
 [profile.dev.package.image]
 opt-level = 3
-
-[profile.dev.package.pixelar-core]
-opt-level = 2
+debug = false
