@@ -139,14 +139,18 @@ function rgbToHex(r, g, b) {
 // Canvas Rendering (60 FPS, strict NEAREST / imageSmoothingEnabled = false)
 // ---------------------------------------------------------------------------
 function syncCanvasResolution() {
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
+  const well = $('canvas-well');
+  const cw = well.clientWidth;
+  const ch = well.clientHeight;
+  if (cw <= 0 || ch <= 0) return false;
   const dpr = window.devicePixelRatio || 1;
-  const targetW = Math.max(1, Math.round(rect.width * dpr));
-  const targetH = Math.max(1, Math.round(rect.height * dpr));
+  const targetW = Math.max(1, Math.round(cw * dpr));
+  const targetH = Math.max(1, Math.round(ch * dpr));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
+    canvas.style.width = `${cw}px`;
+    canvas.style.height = `${ch}px`;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return true;
@@ -160,9 +164,9 @@ function resizeCanvasToWell() {
 function fitToView() {
   if (!state.rgba) return;
   syncCanvasResolution();
-  const rect = canvas.getBoundingClientRect();
-  const cw = Math.max(200, rect.width);
-  const ch = Math.max(200, rect.height);
+  const well = $('canvas-well');
+  const cw = Math.max(200, well.clientWidth);
+  const ch = Math.max(200, well.clientHeight);
   const ideal = Math.max(1, Math.min(32, Math.floor(Math.min((cw - 32) / state.imgW, (ch - 32) / state.imgH))));
   state.zoom = ideal;
   state.offsetX = Math.floor((cw - state.imgW * state.zoom) / 2);
@@ -173,9 +177,9 @@ function fitToView() {
 
 function redraw() {
   if (!syncCanvasResolution()) return;
-  const rect = canvas.getBoundingClientRect();
-  const cw = rect.width;
-  const ch = rect.height;
+  const well = $('canvas-well');
+  const cw = well.clientWidth;
+  const ch = well.clientHeight;
   ctx.clearRect(0, 0, cw, ch);
 
   if (!state.rgba || state.imgW === 0 || state.imgH === 0) return;
@@ -878,6 +882,8 @@ function applyModeUi(mode) {
     : isSheet
       ? 'Editor Animado'
       : 'Editor Pixel Art';
+
+  requestAnimationFrame(() => resizeCanvasToWell());
 }
 
 async function openProjectByPath(path) {
