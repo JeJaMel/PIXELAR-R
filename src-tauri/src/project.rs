@@ -161,7 +161,7 @@ fn decode_png_b64(png_b64: &str) -> Result<RgbaImage, String> {
 
 fn extract_palette(img: &RgbaImage, max_colors: usize) -> (Vec<String>, usize) {
     let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
-    for px in img.as_raw().chunks_exact(4) {
+    for px in img.as_raw().as_chunks::<4>().0 {
         if px[3] > 0 {
             let rgb = [px[0], px[1], px[2]];
             if !unique.contains(&rgb) {
@@ -368,13 +368,15 @@ mod tests {
         img.put_pixel(3, 4, Rgba([255, 220, 40, 255]));
         let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(img.as_raw());
 
-        let mut cfg = PixelarConfig::default();
-        cfg.target_width = 8;
-        cfg.target_height = 8;
-        cfg.cleanup_orphans = true;
-        cfg.adjust_colors = true;
-        cfg.contrast = 15;
-        cfg.saturation = 20;
+        let cfg = PixelarConfig {
+            target_width: 8,
+            target_height: 8,
+            cleanup_orphans: true,
+            adjust_colors: true,
+            contrast: 15,
+            saturation: 20,
+            ..PixelarConfig::default()
+        };
 
         let tmp = std::env::temp_dir().join("pixelar_test_roundtrip.pixelar");
         let req = SaveProjectRequest {

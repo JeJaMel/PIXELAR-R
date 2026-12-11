@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(out.get_pixel(0, 0)[3], 0);
         assert_eq!(out.get_pixel(32, 63)[3], 255);
         // Alfa estrictamente binario
-        for p in out.as_raw().chunks_exact(4) {
+        for p in out.as_raw().as_chunks::<4>().0 {
             assert!(p[3] == 0 || p[3] == 255);
         }
     }

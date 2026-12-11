@@ -154,3 +154,40 @@ pub fn process_batch_parallel(
         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, Rgba, RgbaImage};
+
+    #[test]
+    fn process_batch_parallel_exports_single_images() {
+        let base = std::env::temp_dir().join("pixelar_r_batch_test");
+        let in_dir = base.join("in");
+        let out_dir = base.join("out");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&in_dir).expect("create in_dir");
+
+        let mut img = RgbaImage::from_pixel(32, 32, Rgba([255, 0, 255, 255]));
+        for y in 8..24 {
+            for x in 8..24 {
+                img.put_pixel(x, y, Rgba([40, 180, 90, 255]));
+            }
+        }
+        img.save_with_format(in_dir.join("slime.png"), ImageFormat::Png)
+            .expect("save input");
+
+        let cfg = PixelarConfig {
+            target_width: 16,
+            target_height: 16,
+            max_colors: Some(8),
+            ..PixelarConfig::default()
+        };
+        let report = process_batch_parallel(&in_dir, &out_dir, &cfg, false).expect("batch ok");
+        assert_eq!(report.succeeded(), 1);
+        assert_eq!(report.failed(), 0);
+        assert!(out_dir.join("spr_slime_16x16.png").is_file());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

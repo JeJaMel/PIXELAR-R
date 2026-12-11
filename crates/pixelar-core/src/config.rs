@@ -5,86 +5,68 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum Alignment {
+    #[default]
     BottomCenter,
     Center,
 }
 
-impl Default for Alignment {
-    fn default() -> Self {
-        Self::BottomCenter
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum BackgroundMode {
+    #[default]
     FloodFill,
     Rembg,
 }
 
-impl Default for BackgroundMode {
-    fn default() -> Self {
-        Self::FloodFill
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum SamplingMode {
     Nearest,
     BlockCenter,
+    #[default]
     Dominant,
     AutoGrid,
 }
 
-impl Default for SamplingMode {
-    fn default() -> Self {
-        Self::Dominant
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum OutlineMode {
+    #[default]
     None,
     Black,
     DarkAuto,
 }
 
-impl Default for OutlineMode {
-    fn default() -> Self {
-        Self::None
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum DitherMode {
+    #[default]
     None,
     Bayer2x2,
     Bayer4x4,
 }
 
-impl Default for DitherMode {
-    fn default() -> Self {
-        Self::None
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum BackgroundFitMode {
+    #[default]
     Cover,
     Contain,
     Stretch,
 }
 
-impl Default for BackgroundFitMode {
-    fn default() -> Self {
-        Self::Cover
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

@@ -190,7 +190,7 @@ fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
 
 fn extract_hex_palette(img: &RgbaImage, max_colors: usize) -> Vec<String> {
     let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
-    for px in img.as_raw().chunks_exact(4) {
+    for px in img.as_raw().as_chunks::<4>().0 {
         if px[3] > 0 {
             let rgb = [px[0], px[1], px[2]];
             if !unique.contains(&rgb) {

@@ -449,7 +449,7 @@ fn erode_alpha(image: &mut RgbaImage, iterations: u32) {
     for _ in 0..iterations {
         {
             let raw = image.as_raw();
-            for (a, px) in alpha_snap.iter_mut().zip(raw.chunks_exact(4)) {
+            for (a, px) in alpha_snap.iter_mut().zip(raw.as_chunks::<4>().0.iter()) {
                 *a = px[3];
             }
         }

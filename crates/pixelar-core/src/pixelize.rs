@@ -90,10 +90,10 @@ fn detect_pixel_grid_size_cropped(cropped: &RgbaImage) -> Option<u32> {
     let mut gx = vec![0.0f64; wu.saturating_sub(1)];
     for y in 0..hu {
         let row = &raw[y * row_bytes..(y + 1) * row_bytes];
-        for x in 0..wu - 1 {
+        for (x, gx_slot) in gx.iter_mut().enumerate().take(wu - 1) {
             let a = x * 4;
             let b = a + 4;
-            gx[x] += (row[b] as f64 - row[a] as f64).abs()
+            *gx_slot += (row[b] as f64 - row[a] as f64).abs()
                 + (row[b + 1] as f64 - row[a + 1] as f64).abs()
                 + (row[b + 2] as f64 - row[a + 2] as f64).abs();
         }
@@ -105,7 +105,12 @@ fn detect_pixel_grid_size_cropped(cropped: &RgbaImage) -> Option<u32> {
             let row_a = &raw[y * row_bytes..(y + 1) * row_bytes];
             let row_b = &raw[(y + 1) * row_bytes..(y + 2) * row_bytes];
             let mut sum = 0.0f64;
-            for (pa, pb) in row_a.chunks_exact(4).zip(row_b.chunks_exact(4)) {
+            for (pa, pb) in row_a
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(row_b.as_chunks::<4>().0.iter())
+            {
                 sum += (pb[0] as f64 - pa[0] as f64).abs()
                     + (pb[1] as f64 - pa[1] as f64).abs()
                     + (pb[2] as f64 - pa[2] as f64).abs();
@@ -147,15 +152,14 @@ fn detect_pixel_grid_size_cropped(cropped: &RgbaImage) -> Option<u32> {
     let mut best_score = 0.0f64;
     for p in 3..max_period {
         let val = combined[p];
-        if val > 0.16 && val >= combined[p - 1] && val >= combined[p + 1] {
-            if best_p.is_none() || val > best_score * 1.35 {
+        if val > 0.16 && val >= combined[p - 1] && val >= combined[p + 1]
+            && (best_p.is_none() || val > best_score * 1.35) {
                 best_p = Some(p);
                 best_score = val;
                 if val >= 0.30 {
                     break;
                 }
             }
-        }
     }
     best_p.map(|p| p as u32)
 }
@@ -283,7 +287,7 @@ fn downscale_dominant(image: &RgbaImage, new_size: (u32, u32), alpha_threshold: 
 /// Fuerza el canal alfa a valores estrictamente binarios (0 o 255).
 pub fn binarize_alpha(image: &mut RgbaImage, threshold: u8) {
     let raw = image.as_mut();
-    for px in raw.chunks_exact_mut(4) {
+    for px in raw.as_chunks_mut::<4>().0 {
         if px[3] >= threshold {
             px[3] = 255;
         } else {
@@ -411,7 +415,7 @@ pub fn quantize_to_palette(image: &mut RgbaImage, palette: &[[u8; 3]]) {
     if palette.is_empty() {
         return;
     }
-    for px in image.as_mut().chunks_exact_mut(4) {
+    for px in image.as_mut().as_chunks_mut::<4>().0 {
         if px[3] == 0 {
             continue;
         }
@@ -521,7 +525,7 @@ pub fn quantize_colors(image: &mut RgbaImage, max_colors: usize) {
     }
     let opaque: Vec<[u8; 3]> = image
         .as_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|p| p[3] > 0)
         .map(|p| [p[0], p[1], p[2]])
         .collect();
@@ -610,7 +614,7 @@ pub fn pixelize_sprite(
     sampling_mode: SamplingMode,
     outline_mode: OutlineMode,
 ) -> Result<RgbaImage, String> {
-    let has_opaque = image.as_raw().chunks_exact(4).any(|p| p[3] > 0);
+    let has_opaque = image.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] > 0);
     if !has_opaque {
         return Ok(RgbaImage::from_pixel(
             target_size.0.max(1),
@@ -676,7 +680,7 @@ pub fn pixelize_sprite_configured(
     target_size: (u32, u32),
     cfg: &crate::config::PixelarConfig,
 ) -> Result<RgbaImage, String> {
-    let has_opaque = image.as_raw().chunks_exact(4).any(|p| p[3] > 0);
+    let has_opaque = image.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] > 0);
     if !has_opaque {
         return Ok(RgbaImage::from_pixel(
             target_size.0.max(1),
@@ -788,11 +792,10 @@ fn downscale_area(image: &RgbaImage, new_size: (u32, u32)) -> RgbaImage {
                     }
                 }
                 let d = ox * 4;
-                if cnt > 0 {
-                    row[d] = ((sr + cnt / 2) / cnt) as u8;
-                    row[d + 1] = ((sg + cnt / 2) / cnt) as u8;
-                    row[d + 2] = ((sb + cnt / 2) / cnt) as u8;
-                }
+                let denom = cnt.max(1);
+                row[d] = ((sr + denom / 2) / denom) as u8;
+                row[d + 1] = ((sg + denom / 2) / denom) as u8;
+                row[d + 2] = ((sb + denom / 2) / denom) as u8;
                 row[d + 3] = 255;
             }
         });
@@ -862,7 +865,7 @@ pub fn quantize_to_palette_dithered(
         .par_chunks_exact_mut(row_bytes)
         .enumerate()
         .for_each(|(y, row)| {
-            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 if px[3] == 0 {
                     continue;
                 }
@@ -895,7 +898,7 @@ pub fn quantize_colors_dithered(
     }
     let opaque: Vec<[u8; 3]> = image
         .as_raw()
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|p| p[3] > 0)
         .map(|p| [p[0], p[1], p[2]])
         .collect();
@@ -997,7 +1000,7 @@ pub fn resize_background_image(image: &RgbaImage, cfg: &PixelarConfig) -> RgbaIm
         }
     };
 
-    for px in out.as_mut().chunks_exact_mut(4) {
+    for px in out.as_mut().as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     out
@@ -1071,7 +1074,7 @@ mod tests {
         };
         let out = pixelize_background(&src, &cfg).expect("bg ok");
         assert_eq!(out.dimensions(), (320, 180));
-        assert!(out.as_raw().chunks_exact(4).all(|p| p[3] == 255));
+        assert!(out.as_raw().as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     #[test]
@@ -1079,8 +1082,8 @@ mod tests {
         let mut img = RgbaImage::from_pixel(4, 4, Rgba([128, 128, 128, 255]));
         let pal = [[0, 0, 0], [255, 255, 255]];
         quantize_to_palette_dithered(&mut img, &pal, DitherMode::Bayer4x4, 80);
-        let blacks = img.as_raw().chunks_exact(4).filter(|p| p[0] == 0).count();
-        let whites = img.as_raw().chunks_exact(4).filter(|p| p[0] == 255).count();
+        let blacks = img.as_raw().as_chunks::<4>().0.iter().filter(|p| p[0] == 0).count();
+        let whites = img.as_raw().as_chunks::<4>().0.iter().filter(|p| p[0] == 255).count();
         assert!(blacks > 0 && whites > 0, "expected mixed dither pattern");
     }
 }

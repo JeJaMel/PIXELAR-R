@@ -335,7 +335,7 @@ pub fn process_frame_list(
     } else if let Some(max_c) = cfg.max_colors {
         let all_opaque: Vec<[u8; 3]> = pix_frames
             .iter()
-            .flat_map(|f| f.as_raw().chunks_exact(4))
+            .flat_map(|f| f.as_raw().as_chunks::<4>().0.iter())
             .filter(|p| p[3] > 0)
             .map(|p| [p[0], p[1], p[2]])
             .collect();
@@ -406,4 +406,52 @@ pub fn build_spritesheet_filename(source_name: &str, frame_count: usize, prefix:
         base.to_string()
     };
     format!("{full}_sheet_{}x1.png", frame_count.max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn natural_cmp_orders_numeric_suffixes_correctly() {
+        let mut names = vec!["walk_10.png", "walk_2.png", "walk_1.png"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names, vec!["walk_1.png", "walk_2.png", "walk_10.png"]);
+    }
+
+    #[test]
+    fn extract_and_pack_two_frames_from_strip() {
+        let mut strip = RgbaImage::from_pixel(64, 32, Rgba([0, 0, 0, 0]));
+        // Frame 1 (left)
+        for y in 6..26 {
+            for x in 6..22 {
+                strip.put_pixel(x, y, Rgba([220, 60, 60, 255]));
+            }
+        }
+        // Frame 2 (right)
+        for y in 6..26 {
+            for x in 40..56 {
+                strip.put_pixel(x, y, Rgba([60, 120, 220, 255]));
+            }
+        }
+
+        let extracted = extract_frames_from_strip(&strip, 16, 2);
+        assert_eq!(extracted.len(), 2);
+
+        let cfg = PixelarConfig {
+            target_width: 16,
+            target_height: 16,
+            remove_background: false,
+            max_colors: Some(8),
+            ..PixelarConfig::default()
+        };
+        let (frames, sheet) = process_frame_list(&extracted, &cfg, false).expect("sheet ok");
+        assert_eq!(frames.len(), 2);
+        assert_eq!(sheet.dimensions(), (32, 16));
+        assert_eq!(
+            build_spritesheet_filename("hero_walk.png", frames.len(), "spr"),
+            "spr_hero_walk_sheet_2x1.png"
+        );
+    }
 }
