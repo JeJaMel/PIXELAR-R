@@ -19,6 +19,7 @@ src-tauri/WixTools/
 .pixelar_ai.json
 .env
 .env.*
+.agents/mcp_config.json
 
 # Logs, temp & editor files
 *.tmp
