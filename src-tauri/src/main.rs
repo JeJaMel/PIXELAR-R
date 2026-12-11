@@ -9,6 +9,10 @@ use pixelar_core::{
     background::remove_solid_background,
     batch::process_batch_parallel,
     config::{BackgroundFitMode, PixelarConfig, SamplingMode},
+    parallax::{
+        build_parallax_layer_filename, default_layer_labels, default_parallax_speeds,
+        split_parallax_layers,
+    },
     pipeline::{build_unity_filename, export_png, frame_sprite},
     pixelize::{finish_background_image, pixelize_sprite_configured, resize_background_image},
     presets::{load_preset, save_preset},
@@ -858,6 +862,94 @@ async fn load_project_file(
     Ok(resp)
 }
 
+#[derive(Serialize)]
+struct ParallaxLayerPayload {
+    label: String,
+    speed: f32,
+    width: u32,
+    height: u32,
+    rgba_b64: String,
+}
+
+#[derive(Serialize)]
+struct ParallaxSplitResponse {
+    layers: Vec<ParallaxLayerPayload>,
+    elapsed_ms: f64,
+}
+
+#[tauri::command]
+async fn split_parallax_preview(
+    width: u32,
+    height: u32,
+    rgba_b64: String,
+    split_ratios: Vec<f32>,
+    wave_amplitude: u32,
+) -> Result<ParallaxSplitResponse, String> {
+    let t0 = Instant::now();
+    tauri::async_runtime::spawn_blocking(move || -> Result<ParallaxSplitResponse, String> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(rgba_b64)
+            .map_err(|e| format!("Base64 RGBA inválido: {e}"))?;
+        let img = RgbaImage::from_raw(width, height, bytes)
+            .ok_or_else(|| "Dimensiones RGBA no coinciden para Parallax.".to_string())?;
+
+        let raw_layers = split_parallax_layers(&img, &split_ratios, wave_amplitude);
+        let count = raw_layers.len();
+        let labels = default_layer_labels(count);
+        let speeds = default_parallax_speeds(count);
+
+        let layers = raw_layers
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| ParallaxLayerPayload {
+                label: labels.get(i).copied().unwrap_or("Capa").to_string(),
+                speed: speeds.get(i).copied().unwrap_or(0.5),
+                width: l.width(),
+                height: l.height(),
+                rgba_b64: base64::engine::general_purpose::STANDARD.encode(l.as_raw()),
+            })
+            .collect();
+
+        Ok(ParallaxSplitResponse {
+            layers,
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        })
+    })
+    .await
+    .map_err(|e| format!("Error interno generando capas Parallax: {e}"))?
+}
+
+#[tauri::command]
+async fn export_parallax_layers(
+    output_dir: String,
+    base_filename: String,
+    tileable_x: bool,
+    width: u32,
+    height: u32,
+    layers_rgba_b64: Vec<String>,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, String> {
+        let dir = PathBuf::from(&output_dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("No se pudo crear carpeta destino: {e}"))?;
+
+        let mut saved_paths = Vec::with_capacity(layers_rgba_b64.len());
+        for (i, b64) in layers_rgba_b64.into_iter().enumerate() {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map_err(|e| format!("Base64 inválido en capa {i}: {e}"))?;
+            let img = RgbaImage::from_raw(width, height, bytes)
+                .ok_or_else(|| format!("Dimensiones no coinciden en capa {i}."))?;
+            let fname = build_parallax_layer_filename(&base_filename, i, tileable_x);
+            let saved = export_png(&img, &dir.join(fname))?;
+            saved_paths.push(saved.to_string_lossy().to_string());
+        }
+        Ok(saved_paths)
+    })
+    .await
+    .map_err(|e| format!("Error interno exportando capas Parallax: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -880,6 +972,8 @@ fn main() {
             ai_copilot_chat,
             save_project_file,
             load_project_file,
+            split_parallax_preview,
+            export_parallax_layers,
         ])
         .run(tauri::generate_context!())
         .expect("Error ejecutando PIXELAR-R");

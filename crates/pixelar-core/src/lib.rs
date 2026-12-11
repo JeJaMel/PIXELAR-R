@@ -4,6 +4,7 @@ pub mod background;
 pub mod batch;
 pub mod config;
 pub mod editor;
+pub mod parallax;
 pub mod pipeline;
 pub mod pixelize;
 pub mod presets;

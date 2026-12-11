@@ -593,6 +593,65 @@
             <span>Repetible horizontal (Tile X)</span>
             <input id="chk-tile-x" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
           </label>
+
+          <div class="h-px bg-outline-variant/60 my-0.5"></div>
+          <label class="flex items-center justify-between text-xs">
+            <span>Capas Parallax (Unity 6)</span>
+            <input id="chk-parallax" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <div id="parallax-controls" class="hidden flex flex-col gap-2 pl-2 border-l-2 border-primary/40">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-on-surface-variant">Número de capas</span>
+              <div class="grid grid-cols-3 gap-1 w-28">
+                <button data-pcount="2" class="parallax-count-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">2</button>
+                <button data-pcount="3" class="parallax-count-btn py-0.5 rounded bg-primary text-on-primary font-mono text-[11px] font-bold">3</button>
+                <button data-pcount="4" class="parallax-count-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">4</button>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1">
+              <div id="p-cut-wrap-0" class="flex flex-col gap-0.5">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-on-surface-variant">Horizonte 1 (Cielo)</span>
+                  <span id="val-pcut-0" class="font-mono text-primary">38%</span>
+                </div>
+                <input id="rng-pcut-0" type="range" min="10" max="88" value="38" class="w-full accent-primary">
+              </div>
+              <div id="p-cut-wrap-1" class="flex flex-col gap-0.5">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-on-surface-variant">Horizonte 2 (Medio)</span>
+                  <span id="val-pcut-1" class="font-mono text-primary">72%</span>
+                </div>
+                <input id="rng-pcut-1" type="range" min="15" max="92" value="72" class="w-full accent-primary">
+              </div>
+              <div id="p-cut-wrap-2" class="hidden flex flex-col gap-0.5">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-on-surface-variant">Horizonte 3 (Frente)</span>
+                  <span id="val-pcut-2" class="font-mono text-primary">82%</span>
+                </div>
+                <input id="rng-pcut-2" type="range" min="20" max="95" value="82" class="w-full accent-primary">
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <div class="flex justify-between text-[11px]">
+                  <span class="text-on-surface-variant">Ondulación horizonte</span>
+                  <span id="val-pwave" class="font-mono text-primary">0 px</span>
+                </div>
+                <input id="rng-pwave" type="range" min="0" max="8" value="0" class="w-full accent-primary">
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <button id="btn-parallax-play" type="button" class="flex-1 py-1 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-[11px] font-semibold text-on-surface">
+                ▶ Simular scroll
+              </button>
+              <input id="rng-parallax-speed" type="range" min="10" max="120" value="40" title="Velocidad cámara" class="w-20 accent-primary">
+            </div>
+
+            <button id="btn-export-parallax" type="button" class="w-full py-1.5 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container transition-colors">
+              Exportar capas Parallax...
+            </button>
+          </div>
         </section>
 
         <!-- 3. Pixelado & Color -->

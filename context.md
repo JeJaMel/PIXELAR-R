@@ -74,6 +74,7 @@ El Copiloto IA de PIXELAR-R es **estrictamente personal por usuario (BYOK)** y *
   - Tercer modo en la barra superior (`Sprite Individual` | `Sprite Sheet` | `Paisaje / Fondo`), 100% opaco sin recorte de fondo ni contorno.
   - Resoluciones 16:9 estándar (`320×180`, `480×270`, `640×360`, Custom hasta 1280px), encuadre `Cover` / `Contain` / `Stretch`, **Bayer Dithering ordenado (`2×2` / `4×4`)** con intensidad `0–100%`, y vista previa en vivo de repetición horizontal (**Tile X**).
   - Convención Unity: `bg_<nombre>_<W>x<H>.png` (o `*_tile.png` → `PixelArtImporter.cs` aplica pivote `Center` y `WrapMode = Repeat` automáticamente).
+  - **Capas Parallax (Fase 2, `crates/pixelar-core/src/parallax.rs`)**: división en 2–4 bandas de profundidad con horizontes ajustables y ondulación opcional, vista previa de scroll Parallax a 60 FPS en Canvas, exportación por capas (`bg_<nombre>_<W>x<H>_layer0[_tile].png`...) y componente listo para Unity en `unity/ParallaxLayer.cs`.
 - **Convención de nombres Unity**:
   - Sprites individuales: `spr_<nombre>_<W>x<H>.png` (pivote `Center` si el nombre contiene `item`, `icon` o `proj`; `BottomCenter` en caso contrario).
   - Sprite sheets: `spr_<nombre>_sheet_<N>x1.png` (cortados automáticamente en `N` columnas × `1` fila con pivote `BottomCenter`).

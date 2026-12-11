@@ -52,6 +52,20 @@ const state = {
   aiBusy: false,
   aiHistory: [],
 
+  // Parallax layers (Phase 2 — Background mode)
+  parallax: {
+    enabled: false,
+    count: 3,
+    cuts: [38, 72],
+    wave: 0,
+    layers: [], // [{ label, speed, w, h, rgba, rgba_b64, canvas }]
+    playing: false,
+    cameraX: 0,
+    speed: 40,
+    rafId: null,
+    lastTs: 0,
+  },
+
   // Config synced with Rust PixelarConfig
   cfg: {
     target_width: 64,
@@ -167,15 +181,54 @@ function redraw() {
   const dh = state.imgH * z;
 
   ctx.imageSmoothingEnabled = false;
-  // Vista previa de repetición horizontal (Tile X) para fondos / side-scrollers
-  if (state.mode === 'background' && state.cfg.tileable_x) {
+  const useParallax = state.mode === 'background' && state.parallax.enabled && state.parallax.layers.length > 0;
+  if (useParallax) {
     ctx.save();
-    ctx.globalAlpha = 0.72;
-    ctx.drawImage(offCanvas, dx - dw, dy, dw, dh);
-    ctx.drawImage(offCanvas, dx + dw, dy, dw, dh);
+    ctx.beginPath();
+    if (state.cfg.tileable_x) {
+      ctx.rect(dx - dw, dy, dw * 3, dh);
+    } else {
+      ctx.rect(dx, dy, dw, dh);
+    }
+    ctx.clip();
+
+    const startTile = state.cfg.tileable_x ? -1 : 0;
+    const endTile = state.cfg.tileable_x ? 1 : 0;
+    for (const layer of state.parallax.layers) {
+      const shiftPx = ((state.parallax.cameraX * layer.speed) % state.imgW + state.imgW) % state.imgW;
+      const shiftScreen = Math.round(shiftPx * z);
+      for (let t = startTile - 1; t <= endTile + 1; t++) {
+        ctx.drawImage(layer.canvas, dx + t * dw - shiftScreen, dy, dw, dh);
+      }
+    }
     ctx.restore();
+
+    // Horizon split guide lines when paused
+    if (!state.parallax.playing) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 185, 95, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      for (const pct of state.parallax.cuts) {
+        const gy = dy + Math.round((pct / 100) * dh) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(dx, gy);
+        ctx.lineTo(dx + dw, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else {
+    // Vista previa de repetición horizontal (Tile X) para fondos / side-scrollers
+    if (state.mode === 'background' && state.cfg.tileable_x) {
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.drawImage(offCanvas, dx - dw, dy, dw, dh);
+      ctx.drawImage(offCanvas, dx + dw, dy, dw, dh);
+      ctx.restore();
+    }
+    ctx.drawImage(offCanvas, dx, dy, dw, dh);
   }
-  ctx.drawImage(offCanvas, dx, dy, dw, dh);
 
   if (state.mode === 'background' && state.cfg.tileable_x) {
     ctx.save();
@@ -525,6 +578,9 @@ async function runRustProcess() {
       $('lbl-unity-name').textContent = `Unity: ${res.unity_filename}`;
       setExportEnabled(true);
       renderSwatches();
+      if (state.mode === 'background' && state.parallax.enabled) {
+        refreshParallaxLayers();
+      }
       if (sizeChanged) fitToView(); else redraw();
     } else {
       const cmd = state.sheetSourceKind === 'strip' ? 'process_strip_file' : 'process_frames_folder';
@@ -1002,6 +1058,7 @@ function showView(viewName) {
   state.view = viewName;
   if (viewName === 'home') {
     stopAnimation();
+    stopParallaxPreview();
     $('view-home').classList.remove('hidden');
     $('view-editor').classList.add('hidden');
     refreshHomeInfo();
@@ -1153,6 +1210,7 @@ $('btn-open-folder').onclick = async () => {
 
 $('mode-single-btn').onclick = () => {
   stopAnimation();
+  stopParallaxPreview();
   const wasBg = state.mode === 'background';
   applyModeUi('single');
   state.cfg.is_background_mode = false;
@@ -1168,6 +1226,7 @@ $('mode-single-btn').onclick = () => {
 };
 
 $('mode-sheet-btn').onclick = () => {
+  stopParallaxPreview();
   applyModeUi('sheet');
   state.cfg.is_background_mode = false;
   syncUiFromConfig();
@@ -1223,6 +1282,166 @@ $('rng-dither-strength').oninput = () => {
   state.cfg.dither_strength = Number($('rng-dither-strength').value);
   $('val-dither-strength').textContent = `${state.cfg.dither_strength}%`;
   scheduleProcess();
+};
+
+function stopParallaxPreview() {
+  state.parallax.playing = false;
+  if (state.parallax.rafId) cancelAnimationFrame(state.parallax.rafId);
+  state.parallax.rafId = null;
+  state.parallax.cameraX = 0;
+  if ($('btn-parallax-play')) $('btn-parallax-play').textContent = '▶ Simular scroll';
+}
+
+function startParallaxPreview() {
+  if (!state.parallax.layers.length) return;
+  state.parallax.playing = true;
+  state.parallax.lastTs = performance.now();
+  $('btn-parallax-play').textContent = '⏸ Pausar scroll';
+  const tick = (now) => {
+    if (!state.parallax.playing) return;
+    const dt = Math.min(0.1, (now - state.parallax.lastTs) / 1000);
+    state.parallax.lastTs = now;
+    state.parallax.cameraX += state.parallax.speed * dt;
+    redraw();
+    state.parallax.rafId = requestAnimationFrame(tick);
+  };
+  state.parallax.rafId = requestAnimationFrame(tick);
+}
+
+let parallaxTimer = null;
+function scheduleParallaxRefresh(delay = 40) {
+  if (!state.parallax.enabled || state.mode !== 'background' || !state.rgba) return;
+  clearTimeout(parallaxTimer);
+  parallaxTimer = setTimeout(refreshParallaxLayers, delay);
+}
+
+async function refreshParallaxLayers() {
+  if (!state.rgba || state.imgW === 0 || state.imgH === 0) return;
+  try {
+    const splitRatios = state.parallax.cuts.map((c) => c / 100);
+    const res = await invoke('split_parallax_preview', {
+      width: state.imgW,
+      height: state.imgH,
+      rgbaB64: bytesToB64(state.rgba),
+      splitRatios,
+      waveAmplitude: state.parallax.wave,
+    });
+    state.parallax.layers = res.layers.map((l) => {
+      const rgba = b64ToBytes(l.rgba_b64);
+      const c = document.createElement('canvas');
+      c.width = l.width;
+      c.height = l.height;
+      c.getContext('2d').putImageData(new ImageData(rgba, l.width, l.height), 0, 0);
+      return {
+        label: l.label,
+        speed: l.speed,
+        w: l.width,
+        h: l.height,
+        rgba_b64: l.rgba_b64,
+        canvas: c,
+      };
+    });
+    $('lbl-rust-status').textContent = `● Parallax: ${state.parallax.layers.length} capas listas (${res.elapsed_ms.toFixed(1)} ms)`;
+    redraw();
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ Parallax: ${err}`;
+  }
+}
+
+function syncParallaxUi() {
+  const n = state.parallax.count;
+  $('chk-parallax').checked = state.parallax.enabled;
+  $('parallax-controls').classList.toggle('hidden', !state.parallax.enabled);
+  document.querySelectorAll('.parallax-count-btn').forEach((b) => {
+    const active = Number(b.dataset.pcount) === n;
+    b.className = `parallax-count-btn py-0.5 rounded font-mono text-[11px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  $('p-cut-wrap-0').classList.toggle('hidden', n < 2);
+  $('p-cut-wrap-1').classList.toggle('hidden', n < 3);
+  $('p-cut-wrap-2').classList.toggle('hidden', n < 4);
+  state.parallax.cuts.forEach((v, i) => {
+    const rng = $(`rng-pcut-${i}`);
+    const lbl = $(`val-pcut-${i}`);
+    if (rng) rng.value = v;
+    if (lbl) lbl.textContent = `${v}%`;
+  });
+  $('rng-pwave').value = state.parallax.wave;
+  $('val-pwave').textContent = `${state.parallax.wave} px`;
+}
+
+$('chk-parallax').onchange = () => {
+  state.parallax.enabled = $('chk-parallax').checked;
+  if (!state.parallax.enabled) {
+    stopParallaxPreview();
+    state.parallax.layers = [];
+  }
+  syncParallaxUi();
+  if (state.parallax.enabled) scheduleParallaxRefresh(5);
+  else redraw();
+};
+
+document.querySelectorAll('.parallax-count-btn').forEach((b) => {
+  b.onclick = () => {
+    const n = Number(b.dataset.pcount);
+    state.parallax.count = n;
+    if (n === 2) state.parallax.cuts = [55];
+    else if (n === 3) state.parallax.cuts = [38, 72];
+    else state.parallax.cuts = [28, 56, 80];
+    syncParallaxUi();
+    scheduleParallaxRefresh(10);
+  };
+});
+
+[0, 1, 2].forEach((i) => {
+  $(`rng-pcut-${i}`).oninput = () => {
+    if (i < state.parallax.cuts.length) {
+      state.parallax.cuts[i] = Number($(`rng-pcut-${i}`).value);
+      $(`val-pcut-${i}`).textContent = `${state.parallax.cuts[i]}%`;
+      scheduleParallaxRefresh(35);
+    }
+  };
+});
+
+$('rng-pwave').oninput = () => {
+  state.parallax.wave = Number($('rng-pwave').value);
+  $('val-pwave').textContent = `${state.parallax.wave} px`;
+  scheduleParallaxRefresh(35);
+};
+
+$('btn-parallax-play').onclick = () => {
+  if (state.parallax.playing) {
+    stopParallaxPreview();
+    redraw();
+  } else {
+    startParallaxPreview();
+  }
+};
+
+$('rng-parallax-speed').oninput = () => {
+  state.parallax.speed = Number($('rng-parallax-speed').value);
+};
+
+$('btn-export-parallax').onclick = async () => {
+  if (!state.parallax.layers.length) await refreshParallaxLayers();
+  if (!state.parallax.layers.length) return;
+  let dir = state.unityExportDir;
+  if (!dir) {
+    dir = await dialog().open({ directory: true, title: 'Carpeta destino para las capas Parallax (ej. Assets/Sprites/PixelArt/)' });
+    if (!dir) return;
+  }
+  try {
+    const saved = await invoke('export_parallax_layers', {
+      outputDir: dir,
+      baseFilename: state.unityFilename,
+      tileableX: !!state.cfg.tileable_x,
+      width: state.imgW,
+      height: state.imgH,
+      layersRgbaB64: state.parallax.layers.map((l) => l.rgba_b64),
+    });
+    $('lbl-rust-status').textContent = `✓ ${saved.length} capas Parallax exportadas en ${dir}`;
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ Error exportando Parallax: ${err}`;
+  }
 };
 
 $('chk-tile-x').onchange = () => {
