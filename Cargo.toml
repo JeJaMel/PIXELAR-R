@@ -20,3 +20,12 @@ opt-level = 2
 debug = false
 debug-assertions = false
 overflow-checks = false
+
+# Application-level release optimizations (portable: no target-cpu=native)
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Keep line tables for profiler symbol resolution in benchmarks
+[profile.bench]
+debug = 1
