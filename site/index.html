@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PIXELAR-R — Descargas Oficiales | jejamel.com</title>
+  <meta name="description" content="Descarga PIXELAR-R: motor nativo en Rust + Tauri 2 para convertir arte IA a Pixel Art 2D, Sprite Sheets y Capas Parallax listos para Unity 6.">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <style>
+    :root {
+      --bg: #121317;
+      --bg-lowest: #0d0e12;
+      --bg-low: #1a1b20;
+      --bg-card: #1f1f24;
+      --bg-high: #292a2e;
+      --border: #3c4a42;
+      --text: #e3e2e7;
+      --muted: #bbcabf;
+      --dim: #86948a;
+      --primary: #4edea3;
+      --primary-hover: #10b981;
+      --on-primary: #003824;
+      --amber: #ffb95f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.55;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    code, .mono { font-family: ui-monospace, "Cascadia Code", "Red Hat Mono", Consolas, monospace; }
+    a { color: inherit; text-decoration: none; }
+    .container { width: 100%; max-width: 1020px; margin: 0 auto; padding: 0 20px; }
+
+    /* Header */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-lowest);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .nav {
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      font-size: 15px;
+    }
+    .brand img { width: 24px; height: 24px; border-radius: 5px; image-rendering: pixelated; }
+    .brand .accent { color: var(--primary); }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 13px; color: var(--muted); }
+    .nav-links a:hover { color: var(--primary); }
+    .pill {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-low);
+      color: var(--primary);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 60px 0 44px;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 80% 10%, rgba(78, 222, 163, 0.10), transparent 45%),
+        linear-gradient(45deg, rgba(26, 27, 32, 0.45) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(26, 27, 32, 0.45) 25%, transparent 25%);
+      background-size: auto, 28px 28px, 28px 28px;
+    }
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--primary);
+      background: var(--bg-lowest);
+      border: 1px solid var(--border);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: clamp(30px, 5vw, 44px);
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      margin-bottom: 14px;
+    }
+    .hero p {
+      max-width: 660px;
+      color: var(--muted);
+      font-size: 15.5px;
+      margin-bottom: 26px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary {
+      background: var(--bg-high);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--primary); color: var(--primary); }
+    .hero-meta {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--dim);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    /* Features */
+    section { padding: 44px 0; }
+    .section-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .section-sub {
+      font-size: 13px;
+      color: var(--dim);
+      margin-bottom: 22px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card h3 { font-size: 14px; margin-bottom: 6px; color: var(--text); }
+    .card p { font-size: 13px; color: var(--muted); }
+    .card .kicker { font-size: 11px; color: var(--primary); margin-bottom: 6px; display: block; }
+
+    /* Releases */
+    .release-card {
+      background: var(--bg-low);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 18px;
+    }
+    .release-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .release-ver {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .release-ver h3 { font-size: 18px; }
+    .badge-latest {
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(78, 222, 163, 0.15);
+      color: var(--primary);
+      border: 1px solid rgba(78, 222, 163, 0.45);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .release-date { font-size: 12px; color: var(--dim); }
+    .release-notes {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 18px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .release-notes li::before {
+      content: "▸ ";
+      color: var(--primary);
+      font-weight: 700;
+    }
+    .asset-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .asset-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--bg-lowest);
+      border: 1px solid var(--border);
+    }
+    .asset-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .asset-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; font-weight: 600; }
+    .asset-badge {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--bg-high);
+      color: var(--amber);
+      border: 1px solid rgba(255, 185, 95, 0.35);
+    }
+    .asset-hash {
+      font-size: 11px;
+      color: var(--dim);
+      word-break: break-all;
+    }
+    .asset-actions { display: flex; align-items: center; gap: 8px; }
+    .btn-sm {
+      padding: 6px 12px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+
+    footer {
+      margin-top: auto;
+      border-top: 1px solid var(--border);
+      background: var(--bg-lowest);
+      padding: 20px 0;
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .foot-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <img src="favicon.png" alt="PIXELAR-R">
+        <span>PIXELAR<span class="accent">-R</span></span>
+        <span id="nav-version" class="pill mono">v0.1.0</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#features">Características</a>
+        <a href="#releases">Releases</a>
+        <a href="https://jejamel.com" target="_blank" rel="noopener">jejamel.com ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="container">
+        <div class="hero-tag mono">● Motor nativo Rust + Tauri 2 • 100% Offline</div>
+        <h1>De arte IA a Pixel Art 2D<br>listo para Unity 6.</h1>
+        <p>
+          Convierte imágenes generadas por IA en sprites limpios, Sprite Sheets animados, paisajes con Bayer Dithering y capas Parallax en milisegundos, 100% local en tu PC.
+        </p>
+        <div class="cta-row">
+          <a id="cta-exe" href="./downloads/PIXELAR-R_0.1.0_x64-setup.exe" download class="btn btn-primary">
+            ⬇ Descargar Instalador Windows (.exe)
+          </a>
+          <a id="cta-zip" href="./downloads/PIXELAR-R_0.1.0_x64_portable.zip" download class="btn btn-secondary">
+            📦 Descargar Portable (.zip)
+          </a>
+        </div>
+        <div class="hero-meta mono" id="hero-meta">
+          <span>Windows 10/11 (x64)</span>
+          <span>•</span>
+          <span>Sin dependencias ni internet</span>
+          <span>•</span>
+          <span>PPU 64 + Unity 6 Auto-Importer</span>
+        </div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="container">
+        <h2 class="section-title">Diseñado para producción 2D real</h2>
+        <p class="section-sub">Todo corre localmente en memoria sobre un motor en Rust paralelizado con rayon.</p>
+        <div class="grid-3">
+          <div class="card">
+            <span class="kicker mono">SPRITES &amp; SHEETS</span>
+            <h3>Fondo limpio + Auto-Grid IA</h3>
+            <p>Flood-fill 4-conectado que protege colores internos, despill multipasada, alfa estrictamente binario, limpieza 1×1 y contorno 1 px.</p>
+          </div>
+          <div class="card">
+            <span class="kicker mono">PAISAJES &amp; PARALLAX</span>
+            <h3>Bayer Dithering + Tile X + Capas</h3>
+            <p>Resoluciones 16:9 (320×180, 480×270, 640×360), vista previa repetible horizontal, división en 2–4 capas Parallax y simulador 60 FPS.</p>
+          </div>
+          <div class="card">
+            <span class="kicker mono">EDITOR &amp; PROYECTOS .PIXELAR</span>
+            <h3>Edición sin pérdida + Copiloto BYOK</h3>
+            <p>Guarda proyectos editables <code>.pixelar</code>, reemplaza colores globalmente con 1 clic y conecta tu propia API Key (Gemini / OpenCode / Ollama).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="releases" style="padding-top: 10px;">
+      <div class="container">
+        <h2 class="section-title">Historial de Releases</h2>
+        <p class="section-sub">Descarga directa por versión con verificación SHA-256.</p>
+        <div id="releases-container"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <span>PIXELAR-R — <span class="mono">pixelar.jejamel.com</span></span>
+      <span>Hecho por <a href="https://jejamel.com" target="_blank" rel="noopener" style="color:var(--primary)">JeJaMel</a> • Licencia MIT</span>
+    </div>
+  </footer>
+
+  <script>
+    async function loadReleases() {
+      const container = document.getElementById('releases-container');
+      try {
+        const res = await fetch('./releases.json', { cache: 'no-cache' });
+        const data = await res.json();
+        if (data.latest) {
+          document.getElementById('nav-version').textContent = `v${data.latest}`;
+        }
+        const latestRel = data.releases && data.releases[0];
+        if (latestRel) {
+          const exe = latestRel.assets.find((a) => a.kind === 'installer');
+          const zip = latestRel.assets.find((a) => a.kind === 'portable');
+          if (exe) {
+            const el = document.getElementById('cta-exe');
+            el.href = exe.url;
+            el.textContent = `⬇ Descargar v${latestRel.version} (.exe • ${exe.size})`;
+          }
+          if (zip) {
+            const el = document.getElementById('cta-zip');
+            el.href = zip.url;
+            el.textContent = `📦 Portable (.zip • ${zip.size})`;
+          }
+        }
+
+        container.innerHTML = '';
+        (data.releases || []).forEach((rel, idx) => {
+          const card = document.createElement('article');
+          card.className = 'release-card';
+          card.id = rel.tag;
+
+          const notesHtml = (rel.highlights || []).map((n) => `<li>${n}</li>`).join('');
+          const assetsHtml = (rel.assets || []).map((a) => `
+            <div class="asset-row">
+              <div class="asset-info">
+                <div class="asset-title">
+                  <span>${a.label}</span>
+                  ${a.badge ? `<span class="asset-badge mono">${a.badge}</span>` : ''}
+                  <span class="mono" style="font-size:12px;color:var(--muted)">${a.size}</span>
+                </div>
+                <div class="asset-hash mono">SHA-256: ${a.sha256}</div>
+              </div>
+              <div class="asset-actions">
+                <button type="button" class="btn btn-secondary btn-sm copy-sha" data-sha="${a.sha256}">Copiar SHA</button>
+                <a href="${a.url}" download class="btn btn-primary btn-sm">Descargar</a>
+              </div>
+            </div>
+          `).join('');
+
+          card.innerHTML = `
+            <div class="release-head">
+              <div class="release-ver">
+                <h3 class="mono">${rel.tag}</h3>
+                ${idx === 0 ? '<span class="badge-latest mono">ÚLTIMA VERSIÓN</span>' : ''}
+                <span style="font-size:14px;color:var(--muted)">${rel.title || ''}</span>
+              </div>
+              <span class="release-date mono">${rel.date || ''}</span>
+            </div>
+            <ul class="release-notes">${notesHtml}</ul>
+            <div class="asset-list">${assetsHtml}</div>
+          `;
+          container.appendChild(card);
+        });
+
+        document.querySelectorAll('.copy-sha').forEach((btn) => {
+          btn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(btn.dataset.sha);
+              const prev = btn.textContent;
+              btn.textContent = '✓ Copiado';
+              setTimeout(() => { btn.textContent = prev; }, 1400);
+            } catch (_) {}
+          };
+        });
+      } catch (err) {
+        container.innerHTML = `<div class="card">No se pudo cargar <code>releases.json</code> (${err}).</div>`;
+      }
+    }
+    loadReleases();
+  </script>
+</body>
+</html>

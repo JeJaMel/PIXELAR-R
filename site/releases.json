@@ -1,0 +1,53 @@
+{
+  "product": "PIXELAR-R",
+  "domain": "https://pixelar.jejamel.com",
+  "latest": "0.1.0",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "tag": "v0.1.0",
+      "date": "2026-12-11",
+      "title": "Primera Release Nativa (Rust + Tauri 2)",
+      "channel": "stable",
+      "highlights": [
+        "Motor nativo en Rust paralelizado con rayon (~8.5 ms en 512px, ~112 ms en 2K).",
+        "3 modos: Sprite Individual, Sprite Sheet animado y Paisaje / Fondo con Bayer Dithering 2x2 / 4x4 + Tile X.",
+        "Capas Parallax (2 a 4 bandas) con simulador de scroll a 60 FPS y script Unity ParallaxLayer.cs.",
+        "Formato nativo de proyecto .pixelar (Guardar proyecto / Guardar sprite) y Reemplazo global de color (R).",
+        "Copiloto IA BYOK (clave personal local: Gemini, OpenCode u Ollama) y app 100% offline."
+      ],
+      "assets": [
+        {
+          "id": "setup-exe",
+          "label": "Instalador Windows (x64)",
+          "badge": "Recomendado",
+          "kind": "installer",
+          "filename": "PIXELAR-R_0.1.0_x64-setup.exe",
+          "url": "./downloads/PIXELAR-R_0.1.0_x64-setup.exe",
+          "size": "4.85 MB",
+          "sha256": "4e9f0004af585f62ad93ea5864561006c08d7655608276da6df13a5e2559d0c4"
+        },
+        {
+          "id": "portable-zip",
+          "label": "Portable ZIP (x64)",
+          "badge": "Sin instalar",
+          "kind": "portable",
+          "filename": "PIXELAR-R_0.1.0_x64_portable.zip",
+          "url": "./downloads/PIXELAR-R_0.1.0_x64_portable.zip",
+          "size": "6.20 MB",
+          "sha256": "8ec3ec539461ee0a080b3c0b450611ebffc35d035a524dc5e4c9bc8155045bdc"
+        },
+        {
+          "id": "msi",
+          "label": "Paquete MSI (x64)",
+          "badge": "MSI",
+          "kind": "msi",
+          "filename": "PIXELAR-R_0.1.0_x64_en-US.msi",
+          "url": "./downloads/PIXELAR-R_0.1.0_x64_en-US.msi",
+          "size": "6.48 MB",
+          "sha256": "f2132592f16af591bba87588aa372b0a2f7b5c088d3f53488a5190fd733bdb0d"
+        }
+      ]
+    }
+  ]
+}
