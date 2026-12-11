@@ -138,22 +138,31 @@ function rgbToHex(r, g, b) {
 // ---------------------------------------------------------------------------
 // Canvas Rendering (60 FPS, strict NEAREST / imageSmoothingEnabled = false)
 // ---------------------------------------------------------------------------
-function resizeCanvasToWell() {
-  const well = $('canvas-well');
+function syncCanvasResolution() {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
   const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(1, Math.floor(well.clientWidth));
-  const h = Math.max(1, Math.floor(well.clientHeight));
-  canvas.width = Math.floor(w * dpr);
-  canvas.height = Math.floor(h * dpr);
+  const targetW = Math.max(1, Math.round(rect.width * dpr));
+  const targetH = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return true;
+}
+
+function resizeCanvasToWell() {
+  if (!syncCanvasResolution()) return;
   redraw();
 }
 
 function fitToView() {
   if (!state.rgba) return;
-  const well = $('canvas-well');
-  const cw = Math.max(200, well.clientWidth);
-  const ch = Math.max(200, well.clientHeight);
+  syncCanvasResolution();
+  const rect = canvas.getBoundingClientRect();
+  const cw = Math.max(200, rect.width);
+  const ch = Math.max(200, rect.height);
   const ideal = Math.max(1, Math.min(32, Math.floor(Math.min((cw - 32) / state.imgW, (ch - 32) / state.imgH))));
   state.zoom = ideal;
   state.offsetX = Math.floor((cw - state.imgW * state.zoom) / 2);
@@ -163,9 +172,10 @@ function fitToView() {
 }
 
 function redraw() {
-  const well = $('canvas-well');
-  const cw = well.clientWidth;
-  const ch = well.clientHeight;
+  if (!syncCanvasResolution()) return;
+  const rect = canvas.getBoundingClientRect();
+  const cw = rect.width;
+  const ch = rect.height;
   ctx.clearRect(0, 0, cw, ch);
 
   if (!state.rgba || state.imgW === 0 || state.imgH === 0) return;
@@ -1853,6 +1863,9 @@ $('inp-chat').addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', resizeCanvasToWell);
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvasToWell()).observe($('canvas-well'));
+}
 window.addEventListener('DOMContentLoaded', () => {
   syncUiFromConfig();
   renderSwatches();
