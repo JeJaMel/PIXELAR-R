@@ -69,6 +69,10 @@ const state = {
     max_colors: 24,
     palette_path: null,
     outline_mode: 'none',
+    cleanup_orphans: false,
+    adjust_colors: false,
+    contrast: 0,
+    saturation: 0,
   },
 };
 
@@ -388,6 +392,16 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
+  if (state.tool === 'replace') {
+    const idx = (pt.y * state.imgW + pt.x) * 4;
+    if (state.rgba[idx + 3] > 0) {
+      const fromHex = rgbToHex(state.rgba[idx], state.rgba[idx + 1], state.rgba[idx + 2]);
+      const toHex = e.button === 2 ? state.secondaryColor : state.primaryColor;
+      replaceColorInCanvas(fromHex, toHex);
+    }
+    return;
+  }
+
   drawingStroke = true;
   erasingStroke = e.button === 2 || state.tool === 'eraser';
   pushUndo();
@@ -607,6 +621,51 @@ function updateSelectionLabel() {
     : 'Selección: todo el lienzo (usa M para marcar)';
 }
 
+function refreshSpritePaletteFromCanvas() {
+  if (!state.rgba) return;
+  const set = new Set();
+  for (let i = 0; i < state.rgba.length; i += 4) {
+    if (state.rgba[i + 3] > 0) {
+      set.add(rgbToHex(state.rgba[i], state.rgba[i + 1], state.rgba[i + 2]));
+      if (set.size >= 64) break;
+    }
+  }
+  state.spritePalette = Array.from(set).sort();
+  renderSwatches();
+}
+
+function replaceColorInCanvas(fromHex, toHex) {
+  if (!state.rgba) return 0;
+  const src = hexToRgba(fromHex);
+  const dst = hexToRgba(toHex);
+  if (src[0] === dst[0] && src[1] === dst[1] && src[2] === dst[2]) return 0;
+
+  let count = 0;
+  for (let i = 0; i < state.rgba.length; i += 4) {
+    if (
+      state.rgba[i + 3] > 0 &&
+      state.rgba[i] === src[0] &&
+      state.rgba[i + 1] === src[1] &&
+      state.rgba[i + 2] === src[2]
+    ) {
+      if (count === 0) pushUndo();
+      state.rgba[i] = dst[0];
+      state.rgba[i + 1] = dst[1];
+      state.rgba[i + 2] = dst[2];
+      count++;
+    }
+  }
+  if (count > 0) {
+    syncActiveFrameFromCanvas();
+    refreshSpritePaletteFromCanvas();
+    redraw();
+    $('lbl-rust-status').textContent = `● Color reemplazado: ${fromHex.toUpperCase()} → ${toHex.toUpperCase()} (${count} px)`;
+  } else {
+    $('lbl-rust-status').textContent = `○ No se encontraron píxeles con el color ${fromHex.toUpperCase()}`;
+  }
+  return count;
+}
+
 function syncUiFromConfig() {
   $('inp-width').value = state.cfg.target_width;
   $('inp-height').value = state.cfg.target_height;
@@ -621,6 +680,13 @@ function syncUiFromConfig() {
   $('sel-max-colors').value = state.cfg.max_colors ?? '';
   $('rng-padding').value = state.cfg.padding;
   $('val-padding').textContent = `${state.cfg.padding} px`;
+  $('chk-cleanup-orphans').checked = !!state.cfg.cleanup_orphans;
+  $('chk-adjust-colors').checked = !!state.cfg.adjust_colors;
+  $('color-adjust-controls').classList.toggle('hidden', !state.cfg.adjust_colors);
+  $('rng-contrast').value = state.cfg.contrast || 0;
+  $('val-contrast').textContent = (state.cfg.contrast > 0 ? '+' : '') + (state.cfg.contrast || 0);
+  $('rng-saturation').value = state.cfg.saturation || 0;
+  $('val-saturation').textContent = (state.cfg.saturation > 0 ? '+' : '') + (state.cfg.saturation || 0);
 
   document.querySelectorAll('.size-btn').forEach((b) => {
     const match = Number(b.dataset.size) === state.cfg.target_width && state.cfg.target_width === state.cfg.target_height;
@@ -940,6 +1006,22 @@ $('rng-alpha').oninput = () => { state.cfg.alpha_threshold = Number($('rng-alpha
 $('sel-palette').onchange = () => { state.cfg.palette_path = $('sel-palette').value || null; scheduleProcess(); };
 $('sel-max-colors').onchange = () => { state.cfg.max_colors = $('sel-max-colors').value ? Number($('sel-max-colors').value) : null; scheduleProcess(); };
 document.querySelectorAll('.outline-btn').forEach((b) => { b.onclick = () => { state.cfg.outline_mode = b.dataset.outline; syncUiFromConfig(); scheduleProcess(); }; });
+$('chk-cleanup-orphans').onchange = () => { state.cfg.cleanup_orphans = $('chk-cleanup-orphans').checked; scheduleProcess(); };
+$('chk-adjust-colors').onchange = () => {
+  state.cfg.adjust_colors = $('chk-adjust-colors').checked;
+  $('color-adjust-controls').classList.toggle('hidden', !state.cfg.adjust_colors);
+  scheduleProcess();
+};
+$('rng-contrast').oninput = () => {
+  state.cfg.contrast = Number($('rng-contrast').value);
+  $('val-contrast').textContent = (state.cfg.contrast > 0 ? '+' : '') + state.cfg.contrast;
+  scheduleProcess();
+};
+$('rng-saturation').oninput = () => {
+  state.cfg.saturation = Number($('rng-saturation').value);
+  $('val-saturation').textContent = (state.cfg.saturation > 0 ? '+' : '') + state.cfg.saturation;
+  scheduleProcess();
+};
 document.querySelectorAll('.align-btn').forEach((b) => { b.onclick = () => { state.cfg.alignment = b.dataset.align; syncUiFromConfig(); scheduleProcess(); }; });
 $('rng-padding').oninput = () => { state.cfg.padding = Number($('rng-padding').value); $('val-padding').textContent = `${state.cfg.padding} px`; scheduleProcess(); };
 document.querySelectorAll('.ppu-btn').forEach((b) => { b.onclick = () => { state.cfg.pixels_per_unit = Number(b.dataset.ppu); syncUiFromConfig(); }; });
@@ -955,6 +1037,17 @@ $('btn-zoom-fit').onclick = fitToView;
 $('chk-grid').onchange = () => { state.showGrid = $('chk-grid').checked; redraw(); };
 $('btn-primary-swatch').onclick = () => $('input-color-picker').click();
 $('input-color-picker').oninput = (e) => setPrimaryColor(e.target.value);
+$('btn-replace-color-picker').onclick = () => {
+  if (!state.rgba) return;
+  $('input-replace-color').value = state.primaryColor;
+  $('input-replace-color').click();
+};
+$('input-replace-color').onchange = (e) => {
+  const newHex = e.target.value.toLowerCase();
+  const oldHex = state.primaryColor;
+  const changed = replaceColorInCanvas(oldHex, newHex);
+  if (changed > 0) setPrimaryColor(newHex);
+};
 $('btn-swap-colors').onclick = () => {
   const prev = state.primaryColor;
   setPrimaryColor(state.secondaryColor);
@@ -1015,6 +1108,7 @@ $('btn-reset-cfg').onclick = () => {
     padding: 0, remove_background: true, bg_mode: 'flood_fill', bg_tolerance: 30,
     despill: true, erode_edges: 0, remove_interior_holes: false, sampling_mode: 'auto_grid',
     alpha_threshold: 110, max_colors: 24, palette_path: null, outline_mode: 'none',
+    cleanup_orphans: false, adjust_colors: false, contrast: 0, saturation: 0,
   };
   syncUiFromConfig();
   scheduleProcess(5);
@@ -1036,6 +1130,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'e') selectTool('eraser');
   else if (k === 'i') selectTool('eyedropper');
   else if (k === 'g') selectTool('fill');
+  else if (k === 'r') selectTool('replace');
   else if (k === 'x') $('btn-swap-colors').click();
   else if (k === 'escape') { state.selection = null; updateSelectionLabel(); redraw(); }
   else if (['1', '2', '3'].includes(k)) selectBrush(Number(k));

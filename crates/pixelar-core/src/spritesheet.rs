@@ -4,8 +4,9 @@ use crate::background::remove_solid_background;
 use crate::config::{Alignment, OutlineMode, PixelarConfig};
 use crate::pipeline::frame_sprite;
 use crate::pixelize::{
-    add_pixel_outline, auto_crop, binarize_alpha, build_median_cut_palette, load_hex_palette,
-    pixelize_sprite, quantize_to_palette,
+    add_pixel_outline, adjust_contrast_saturation, auto_crop, binarize_alpha,
+    build_median_cut_palette, load_hex_palette, pixelize_sprite, quantize_to_palette,
+    remove_orphan_pixels,
 };
 use image::RgbaImage;
 use std::collections::VecDeque;
@@ -308,6 +309,12 @@ pub fn process_frame_list(
             OutlineMode::None,
         )?;
         binarize_alpha(&mut p, cfg.alpha_threshold);
+        if cfg.cleanup_orphans {
+            remove_orphan_pixels(&mut p);
+        }
+        if cfg.adjust_colors {
+            adjust_contrast_saturation(&mut p, cfg.contrast, cfg.saturation);
+        }
         pix_frames.push(p);
     }
 

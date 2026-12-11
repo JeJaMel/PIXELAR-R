@@ -350,6 +350,12 @@
           <input id="input-color-picker" type="color" value="#100e18" class="hidden">
         </div>
 
+        <button id="btn-replace-color-picker" type="button" title="Cambia en todo el sprite el color primario actual por el nuevo color que elijas" class="w-full py-1 px-2 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-[11px] font-semibold text-on-surface flex items-center justify-center gap-1.5 transition-colors">
+          <span class="material-symbols-outlined text-sm text-primary">format_paint</span>
+          <span>Reemplazar color en sprite...</span>
+        </button>
+        <input id="input-replace-color" type="color" value="#100e18" class="hidden">
+
         <!-- Palette Tabs -->
         <div class="grid grid-cols-2 p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5">
           <button id="pal-tab-sprite" type="button" class="py-1 rounded text-[11px] font-semibold bg-primary text-on-primary">Sprite</button>
@@ -416,6 +422,10 @@
           <button data-tool="fill" title="Relleno (G)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
             <span class="material-symbols-outlined text-base">format_color_fill</span>
             <span class="font-mono text-[10px]">G</span>
+          </button>
+          <button data-tool="replace" title="Reemplazar color global (R)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">format_paint</span>
+            <span class="font-mono text-[10px]">R</span>
           </button>
 
           <div class="w-8 h-px bg-outline-variant my-1"></div>
@@ -596,6 +606,32 @@
               <button data-outline="none" class="outline-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Ninguno</button>
               <button data-outline="black" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Negro</button>
               <button data-outline="dark_auto" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Oscuro</button>
+            </div>
+          </div>
+
+          <div class="h-px bg-outline-variant/60 my-0.5"></div>
+          <label class="flex items-center justify-between text-xs">
+            <span>Limpiar píxeles sueltos (1×1)</span>
+            <input id="chk-cleanup-orphans" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+          <label class="flex items-center justify-between text-xs">
+            <span>Ajustar contraste / saturación</span>
+            <input id="chk-adjust-colors" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+          <div id="color-adjust-controls" class="hidden flex flex-col gap-1.5 pl-2 border-l-2 border-primary/40">
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Contraste</span>
+                <span id="val-contrast" class="font-mono text-primary">0</span>
+              </div>
+              <input id="rng-contrast" type="range" min="-50" max="50" value="0" class="w-full accent-primary">
+            </div>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Saturación</span>
+                <span id="val-saturation" class="font-mono text-primary">0</span>
+              </div>
+              <input id="rng-saturation" type="range" min="-50" max="50" value="0" class="w-full accent-primary">
             </div>
           </div>
         </section>

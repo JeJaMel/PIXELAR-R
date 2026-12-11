@@ -79,6 +79,11 @@ pub struct PixelarConfig {
     pub max_colors: Option<usize>,
     pub palette_path: Option<PathBuf>,
     pub outline_mode: OutlineMode,
+
+    pub cleanup_orphans: bool,
+    pub adjust_colors: bool,
+    pub contrast: i32,
+    pub saturation: i32,
 }
 
 impl Default for PixelarConfig {
@@ -100,6 +105,10 @@ impl Default for PixelarConfig {
             max_colors: Some(24),
             palette_path: None,
             outline_mode: OutlineMode::None,
+            cleanup_orphans: false,
+            adjust_colors: false,
+            contrast: 0,
+            saturation: 0,
         }
     }
 }

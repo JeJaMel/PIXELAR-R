@@ -9,7 +9,7 @@ use pixelar_core::{
     batch::process_batch_parallel,
     config::PixelarConfig,
     pipeline::{build_unity_filename, export_png, frame_sprite},
-    pixelize::pixelize_sprite,
+    pixelize::pixelize_sprite_configured,
     presets::{load_preset, save_preset},
     spritesheet::{
         build_spritesheet_filename, extract_frames_from_strip, process_folder_to_spritesheet,
@@ -313,15 +313,7 @@ async fn process_current_image(
                 cfg_clone.target_height.saturating_sub(2 * pad).max(1),
             );
 
-            let pix = pixelize_sprite(
-                &cleaned,
-                inner,
-                cfg_clone.alpha_threshold,
-                cfg_clone.max_colors,
-                cfg_clone.palette_path.as_deref(),
-                cfg_clone.sampling_mode,
-                cfg_clone.outline_mode,
-            )?;
+            let pix = pixelize_sprite_configured(&cleaned, inner, &cfg_clone)?;
             let result = frame_sprite(
                 &pix,
                 (cfg_clone.target_width, cfg_clone.target_height),

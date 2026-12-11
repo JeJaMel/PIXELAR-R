@@ -283,6 +283,88 @@ pub fn binarize_alpha(image: &mut RgbaImage, threshold: u8) {
     }
 }
 
+/// Elimina píxeles opacos huérfanos (1×1 aislados sin vecinos opacos en 8 direcciones).
+pub fn remove_orphan_pixels(image: &mut RgbaImage) -> usize {
+    let (w, h) = image.dimensions();
+    if w < 2 || h < 2 {
+        return 0;
+    }
+    let snap = image.as_raw().clone();
+    let out = image.as_mut();
+    let wu = w as usize;
+    let hu = h as usize;
+    let mut removed = 0usize;
+
+    for y in 0..hu {
+        for x in 0..wu {
+            let idx = (y * wu + x) * 4;
+            if snap[idx + 3] == 0 {
+                continue;
+            }
+            let mut has_neighbor = false;
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(hu - 1);
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(wu - 1);
+            'nb: for ny in y0..=y1 {
+                for nx in x0..=x1 {
+                    if nx == x && ny == y {
+                        continue;
+                    }
+                    if snap[(ny * wu + nx) * 4 + 3] > 0 {
+                        has_neighbor = true;
+                        break 'nb;
+                    }
+                }
+            }
+            if !has_neighbor {
+                out[idx] = 0;
+                out[idx + 1] = 0;
+                out[idx + 2] = 0;
+                out[idx + 3] = 0;
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Ajuste opcional de contraste y saturación (rango -50..=50) antes de cuantizar.
+pub fn adjust_contrast_saturation(image: &mut RgbaImage, contrast: i32, saturation: i32) {
+    let c_val = contrast.clamp(-50, 50);
+    let s_val = saturation.clamp(-50, 50);
+    if c_val == 0 && s_val == 0 {
+        return;
+    }
+    let c_factor = 1.0 + (c_val as f32 / 50.0) * 0.6;
+    let s_factor = 1.0 + (s_val as f32 / 50.0) * 0.8;
+
+    for px in image.as_mut().chunks_exact_mut(4) {
+        if px[3] == 0 {
+            continue;
+        }
+        let mut r = px[0] as f32;
+        let mut g = px[1] as f32;
+        let mut b = px[2] as f32;
+
+        if c_val != 0 {
+            r = ((r - 128.0) * c_factor + 128.0).clamp(0.0, 255.0);
+            g = ((g - 128.0) * c_factor + 128.0).clamp(0.0, 255.0);
+            b = ((b - 128.0) * c_factor + 128.0).clamp(0.0, 255.0);
+        }
+        if s_val != 0 {
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            r = (luma + (r - luma) * s_factor).clamp(0.0, 255.0);
+            g = (luma + (g - luma) * s_factor).clamp(0.0, 255.0);
+            b = (luma + (b - luma) * s_factor).clamp(0.0, 255.0);
+        }
+
+        px[0] = r.round() as u8;
+        px[1] = g.round() as u8;
+        px[2] = b.round() as u8;
+    }
+}
+
 /// Carga una paleta `.hex` (un color RRGGBB por línea).
 pub fn load_hex_palette(path: &Path) -> Result<Vec<[u8; 3]>, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("Error leyendo paleta: {e}"))?;
@@ -574,4 +656,108 @@ pub fn pixelize_sprite(
     }
 
     Ok(resized)
+}
+
+/// Variante de `pixelize_sprite` con limpieza de píxeles huérfanos y ajuste opcional de color.
+pub fn pixelize_sprite_configured(
+    image: &RgbaImage,
+    target_size: (u32, u32),
+    cfg: &crate::config::PixelarConfig,
+) -> Result<RgbaImage, String> {
+    let has_opaque = image.as_raw().chunks_exact(4).any(|p| p[3] > 0);
+    if !has_opaque {
+        return Ok(RgbaImage::from_pixel(
+            target_size.0.max(1),
+            target_size.1.max(1),
+            Rgba([0, 0, 0, 0]),
+        ));
+    }
+
+    let cropped = auto_crop(image);
+    let effective_target =
+        if cfg.outline_mode != OutlineMode::None && target_size.0 >= 4 && target_size.1 >= 4 {
+            (target_size.0 - 2, target_size.1 - 2)
+        } else {
+            target_size
+        };
+
+    let fitted = compute_fitted_size(cropped.dimensions(), effective_target);
+    let mut resized = match cfg.sampling_mode {
+        SamplingMode::AutoGrid => {
+            if let Some(period) = detect_pixel_grid_size(&cropped) {
+                let nw = ((cropped.width() as f64 / period as f64).round() as u32).max(1);
+                let nh = ((cropped.height() as f64 / period as f64).round() as u32).max(1);
+                let snapped = downscale_dominant(&cropped, (nw, nh), cfg.alpha_threshold);
+                if nw <= effective_target.0 && nh <= effective_target.1 {
+                    snapped
+                } else {
+                    let final_fit = compute_fitted_size((nw, nh), effective_target);
+                    downscale_dominant(&snapped, final_fit, cfg.alpha_threshold)
+                }
+            } else {
+                downscale_dominant(&cropped, fitted, cfg.alpha_threshold)
+            }
+        }
+        SamplingMode::Nearest => image::imageops::resize(
+            &cropped,
+            fitted.0,
+            fitted.1,
+            image::imageops::FilterType::Nearest,
+        ),
+        SamplingMode::BlockCenter => downscale_block_center(&cropped, fitted),
+        SamplingMode::Dominant => downscale_dominant(&cropped, fitted, cfg.alpha_threshold),
+    };
+
+    binarize_alpha(&mut resized, cfg.alpha_threshold);
+
+    if cfg.cleanup_orphans {
+        remove_orphan_pixels(&mut resized);
+    }
+
+    if cfg.adjust_colors {
+        adjust_contrast_saturation(&mut resized, cfg.contrast, cfg.saturation);
+    }
+
+    if let Some(pal_p) = cfg.palette_path.as_deref() {
+        let pal = load_hex_palette(pal_p)?;
+        quantize_to_palette(&mut resized, &pal);
+    } else if let Some(n) = cfg.max_colors {
+        quantize_colors(&mut resized, n);
+    }
+
+    if cfg.outline_mode != OutlineMode::None {
+        resized = add_pixel_outline(&resized, cfg.outline_mode);
+    }
+
+    Ok(resized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_orphan_pixels_clears_isolated_specks_only() {
+        let mut img = RgbaImage::from_pixel(5, 5, Rgba([0, 0, 0, 0]));
+        // Connected pair
+        img.put_pixel(1, 1, Rgba([200, 50, 50, 255]));
+        img.put_pixel(2, 1, Rgba([200, 50, 50, 255]));
+        // Isolated orphan speck
+        img.put_pixel(4, 4, Rgba([200, 50, 50, 255]));
+
+        assert_eq!(remove_orphan_pixels(&mut img), 1);
+        assert_eq!(img.get_pixel(4, 4)[3], 0);
+        assert_eq!(img.get_pixel(1, 1)[3], 255);
+        assert_eq!(img.get_pixel(2, 1)[3], 255);
+    }
+
+    #[test]
+    fn adjust_contrast_saturation_is_noop_when_zero() {
+        let mut img = RgbaImage::from_pixel(2, 2, Rgba([100, 150, 200, 255]));
+        adjust_contrast_saturation(&mut img, 0, 0);
+        assert_eq!(img.get_pixel(0, 0).0, [100, 150, 200, 255]);
+
+        adjust_contrast_saturation(&mut img, 25, 25);
+        assert_ne!(img.get_pixel(0, 0).0, [100, 150, 200, 255]);
+    }
 }

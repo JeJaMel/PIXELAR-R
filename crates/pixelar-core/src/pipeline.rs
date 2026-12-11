@@ -2,7 +2,7 @@
 
 use crate::background::remove_solid_background;
 use crate::config::{Alignment, PixelarConfig};
-use crate::pixelize::pixelize_sprite;
+use crate::pixelize::pixelize_sprite_configured;
 use image::{ImageFormat, RgbaImage};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -111,15 +111,7 @@ pub fn process_image(image: &RgbaImage, cfg: &PixelarConfig) -> Result<RgbaImage
         cfg.target_height.saturating_sub(2 * pad).max(1),
     );
 
-    let pix = pixelize_sprite(
-        &cleaned,
-        inner,
-        cfg.alpha_threshold,
-        cfg.max_colors,
-        cfg.palette_path.as_deref(),
-        cfg.sampling_mode,
-        cfg.outline_mode,
-    )?;
+    let pix = pixelize_sprite_configured(&cleaned, inner, cfg)?;
 
     Ok(frame_sprite(
         &pix,
