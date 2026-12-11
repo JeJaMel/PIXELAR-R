@@ -20,10 +20,27 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'"
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../presets/*.json": "presets/",
+      "../palettes/*.hex": "palettes/",
+      "../unity/*.cs": "unity/"
+    },
+    "publisher": "PIXELAR-R",
+    "shortDescription": "AI to Unity 2D Pixel Art Studio",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

@@ -26,7 +26,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::State;
+use tauri::{Manager, State};
 
 #[derive(Clone, PartialEq, Eq)]
 struct BgCacheKey {
@@ -52,7 +52,10 @@ struct AppState {
     source_image: Option<Arc<RgbaImage>>,
     bg_cache: Option<(BgCacheKey, Arc<RgbaImage>)>,
     bg_resize_cache: Option<(BgResizeCacheKey, Arc<RgbaImage>)>,
+    /// Writable directory for `output/`, `.pixelar_ai.json`, and user presets.
     project_root: PathBuf,
+    /// Read-only bundled resources directory (same as `project_root` in dev).
+    resource_root: PathBuf,
 }
 
 fn normalize_path(p: &Path) -> PathBuf {
@@ -84,21 +87,34 @@ fn make_thumbnail(img: &RgbaImage, max_dim: u32) -> RgbaImage {
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new(resource_dir: Option<PathBuf>, app_data_dir: Option<PathBuf>) -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        // Resolver raíz donde viven palettes/, presets/, output/
-        let raw_root = if cwd.join("presets").is_dir() {
-            cwd
+        // En desarrollo, usar la raíz del workspace donde viven presets/ y palettes/
+        let dev_root = if cwd.join("presets").is_dir() {
+            Some(cwd.clone())
         } else if let Some(parent) = cwd.parent() {
             if parent.join("presets").is_dir() {
-                parent.to_path_buf()
+                Some(parent.to_path_buf())
             } else {
-                cwd
+                None
             }
         } else {
-            cwd
+            None
         };
-        let project_root = normalize_path(&raw_root);
+
+        let (project_root, resource_root) = if let Some(dev) = dev_root {
+            let norm = normalize_path(&dev);
+            (norm.clone(), norm)
+        } else {
+            let res_root = resource_dir
+                .map(|p| normalize_path(&p))
+                .unwrap_or_else(|| normalize_path(&cwd));
+            let data_root = app_data_dir
+                .map(|p| normalize_path(&p))
+                .unwrap_or_else(|| normalize_path(&cwd));
+            let _ = std::fs::create_dir_all(&data_root);
+            (data_root, res_root)
+        };
 
         Self {
             source_path: None,
@@ -106,6 +122,7 @@ impl AppState {
             bg_cache: None,
             bg_resize_cache: None,
             project_root,
+            resource_root,
         }
     }
 }
@@ -201,16 +218,19 @@ fn extract_hex_palette(img: &RgbaImage, max_colors: usize) -> (Vec<String>, usiz
     (hex_list, total)
 }
 
-fn resolve_palette_path(root: &Path, cfg: &mut PixelarConfig) {
+fn resolve_palette_path(data_root: &Path, resource_root: &Path, cfg: &mut PixelarConfig) {
     if let Some(ref p) = cfg.palette_path {
         if !p.is_absolute() {
-            let candidate = root.join("palettes").join(p);
-            if candidate.exists() {
-                cfg.palette_path = Some(candidate);
-            } else {
-                let alt = root.join(p);
+            for base in [data_root, resource_root] {
+                let candidate = base.join("palettes").join(p);
+                if candidate.exists() {
+                    cfg.palette_path = Some(candidate);
+                    return;
+                }
+                let alt = base.join(p);
                 if alt.exists() {
                     cfg.palette_path = Some(alt);
+                    return;
                 }
             }
         }
@@ -269,7 +289,7 @@ async fn process_current_image(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<ProcessResponse, String> {
     let t0 = Instant::now();
-    let (src_path, src_img, cached_bg, cached_bg_resize, root) = {
+    let (src_path, src_img, cached_bg, cached_bg_resize, root, res_root) = {
         let guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
         let src_path = guard
             .source_path
@@ -280,6 +300,7 @@ async fn process_current_image(
             .clone()
             .ok_or_else(|| "No hay imagen cargada.".to_string())?;
         let root = guard.project_root.clone();
+        let res_root = guard.resource_root.clone();
         let cache_key = BgCacheKey {
             source_path: src_path.clone(),
             remove_background: cfg.remove_background,
@@ -303,10 +324,10 @@ async fn process_current_image(
             .bg_resize_cache
             .as_ref()
             .and_then(|(k, img)| if *k == resize_key { Some(img.clone()) } else { None });
-        (src_path, src_img, cached, cached_resize, root)
+        (src_path, src_img, cached, cached_resize, root, res_root)
     };
 
-    resolve_palette_path(&root, &mut cfg);
+    resolve_palette_path(&root, &res_root, &mut cfg);
     let cache_key = BgCacheKey {
         source_path: src_path.clone(),
         remove_background: cfg.remove_background,
@@ -417,12 +438,11 @@ async fn process_strip_file(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<SheetProcessResponse, String> {
     let t0 = Instant::now();
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    resolve_palette_path(&root, &mut cfg);
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    resolve_palette_path(&root, &res_root, &mut cfg);
 
     tauri::async_runtime::spawn_blocking(move || -> Result<SheetProcessResponse, String> {
         let p = normalize_path(Path::new(&path));
@@ -482,12 +502,11 @@ async fn process_frames_folder(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<SheetProcessResponse, String> {
     let t0 = Instant::now();
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    resolve_palette_path(&root, &mut cfg);
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    resolve_palette_path(&root, &res_root, &mut cfg);
 
     tauri::async_runtime::spawn_blocking(move || -> Result<SheetProcessResponse, String> {
         let p = normalize_path(Path::new(&folder));
@@ -553,21 +572,26 @@ fn export_to_default_output(
 
 #[tauri::command]
 fn list_presets(state: State<'_, Mutex<AppState>>) -> Result<Vec<String>, String> {
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    let dir = root.join("presets");
-    if !dir.is_dir() {
-        return Ok(Vec::new());
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    let mut names: Vec<String> = Vec::new();
+    for base in [&root, &res_root] {
+        let dir = base.join("presets");
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for p in rd.filter_map(|e| e.ok().map(|d| d.path())) {
+                if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                        let s = stem.to_string();
+                        if !names.contains(&s) {
+                            names.push(s);
+                        }
+                    }
+                }
+            }
+        }
     }
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok().map(|d| d.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()))
-        .collect();
     names.sort();
     Ok(names)
 }
@@ -577,13 +601,16 @@ fn load_preset_file(
     name: String,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<PixelarConfig, String> {
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    let p = root.join("presets").join(format!("{name}.json"));
-    load_preset(&p)
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    let user_p = root.join("presets").join(format!("{name}.json"));
+    if user_p.is_file() {
+        return load_preset(&user_p);
+    }
+    let res_p = res_root.join("presets").join(format!("{name}.json"));
+    load_preset(&res_p)
 }
 
 #[tauri::command]
@@ -604,21 +631,26 @@ fn save_preset_file(
 
 #[tauri::command]
 fn list_palettes(state: State<'_, Mutex<AppState>>) -> Result<Vec<String>, String> {
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    let dir = root.join("palettes");
-    if !dir.is_dir() {
-        return Ok(Vec::new());
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    let mut names: Vec<String> = Vec::new();
+    for base in [&root, &res_root] {
+        let dir = base.join("palettes");
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for p in rd.filter_map(|e| e.ok().map(|d| d.path())) {
+                if p.extension().and_then(|s| s.to_str()) == Some("hex") {
+                    if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                        let s = fname.to_string();
+                        if !names.contains(&s) {
+                            names.push(s);
+                        }
+                    }
+                }
+            }
+        }
     }
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok().map(|d| d.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("hex"))
-        .filter_map(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()))
-        .collect();
     names.sort();
     Ok(names)
 }
@@ -630,12 +662,11 @@ async fn run_batch_job(
     mut cfg: PixelarConfig,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<BatchSummaryResponse, String> {
-    let root = state
-        .lock()
-        .map_err(|_| "Estado bloqueado".to_string())?
-        .project_root
-        .clone();
-    resolve_palette_path(&root, &mut cfg);
+    let (root, res_root) = {
+        let g = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
+        (g.project_root.clone(), g.resource_root.clone())
+    };
+    resolve_palette_path(&root, &res_root, &mut cfg);
 
     tauri::async_runtime::spawn_blocking(move || -> Result<BatchSummaryResponse, String> {
         let report = process_batch_parallel(Path::new(&input_dir), Path::new(&output_dir), &cfg, true)?;
@@ -953,7 +984,12 @@ async fn export_parallax_layers(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(AppState::new()))
+        .setup(|app| {
+            let res_dir = app.path().resource_dir().ok();
+            let data_dir = app.path().app_local_data_dir().ok();
+            app.manage(Mutex::new(AppState::new(res_dir, data_dir)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             open_image_file,
             process_current_image,

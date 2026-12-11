@@ -83,8 +83,8 @@ El Copiloto IA de PIXELAR-R es **estrictamente personal por usuario (BYOK)** y *
   - `/output/` almacena exportaciones locales del usuario y está excluido en `.gitignore`.
   - `.pixelar_ai.json` y `.env` están excluidos para evitar filtrar claves locales.
 - **Configuración actual de Tauri (`src-tauri/tauri.conf.json`)**:
-  - `bundle.active` está en `false` (pensado para ejecución directa con `cargo run -p pixelar-r`; activar al empaquetar instaladores).
-  - `security.csp` está en `null` (revisar antes de distribuir builds de producción; actualmente la UI carga Tailwind y fuentes desde CDN).
+  - `bundle.active` está en `true` (targets `nsis` y `msi`, recursos `presets/`, `palettes/` y `unity/` empaquetados; en modo instalado usa `resource_dir` para lectura y `app_local_data_dir` para escritura).
+  - `security.csp` está activo y restringido a `'self'` (`ui/assets/tailwind.css` + `ui/assets/fonts.css` + fuentes `.woff2` locales, 100% offline sin CDN).
 
 ## 5. Verificación y pruebas
 

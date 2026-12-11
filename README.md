@@ -64,6 +64,12 @@ Para máximo rendimiento de procesamiento en imágenes grandes (2048×2048+):
 cargo run -p pixelar-r --release
 ```
 
+### Generar instaladores de Windows (Release `.exe` / `.msi`, 100% offline)
+```powershell
+npx @tauri-apps/cli@2 build
+```
+Los instaladores quedan en `target/release/bundle/nsis/` (`.exe`) y `target/release/bundle/msi/` (`.msi`).
+
 ## Integración con Unity 6
 
 1. Copia `unity/PixelArtImporter.cs` dentro de `Assets/Editor/PixelArtImporter.cs` en tu proyecto Unity 2D.
