@@ -66,6 +66,9 @@ El Copiloto IA de PIXELAR-R es **estrictamente personal por usuario (BYOK)** y *
 
 ## 4. Convenciones y contratos importantes
 
+- **Formato de proyecto `.pixelar` (`src-tauri/src/project.rs`)**:
+  - Archivo JSON versionado (`version: 1`) con PNGs embebidos en Base64 (sin pérdida) que conserva el sprite editado exacto (o todos los frames en modo Sprite Sheet), el objeto `PixelarConfig` completo, la referencia opcional a la imagen original (`source_path`) y el estado del editor (colores, pincel, grilla, FPS).
+  - Expuesto vía `save_project_file` (`Ctrl+S` / botón **Guardar proyecto**) y `load_project_file` (integrado en **Abrir...** y **Archivos Recientes** sin sobrescribir ediciones manuales).
 - **Alfa binario**: las salidas del pipeline garantizan píxeles con alfa estrictamente `0` o `255` (sin semitransparencias residuales).
 - **Convención de nombres Unity**:
   - Sprites individuales: `spr_<nombre>_<W>x<H>.png` (pivote `Center` si el nombre contiene `item`, `icon` o `proj`; `BottomCenter` en caso contrario).

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod project;
 
 use base64::Engine as _;
 use image::{ImageFormat, RgbaImage};
@@ -725,6 +726,82 @@ async fn ai_copilot_chat(
     ai::run_copilot_chat(&root, request).await
 }
 
+#[tauri::command]
+async fn save_project_file(
+    request: project::SaveProjectRequest,
+) -> Result<project::SaveProjectResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<project::SaveProjectResponse, String> {
+        let (saved_path, mut resp) = project::save_project_to_disk(request)?;
+        let norm = normalize_path(&saved_path);
+        resp.path = norm.to_string_lossy().to_string();
+        Ok(resp)
+    })
+    .await
+    .map_err(|e| format!("Error interno guardando proyecto: {e}"))?
+}
+
+#[tauri::command]
+async fn load_project_file(
+    path: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<project::LoadProjectResponse, String> {
+    let raw_path = PathBuf::from(&path);
+    let (resp, maybe_source) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(project::LoadProjectResponse, Option<(PathBuf, Arc<RgbaImage>)>), String> {
+            let norm = normalize_path(&raw_path);
+            let (proj, canvas_img, frame_imgs) = project::load_project_from_disk(&norm)?;
+
+            let mut loaded_source: Option<(PathBuf, Arc<RgbaImage>)> = None;
+            let mut source_meta: Option<(String, u32, u32, String)> = None;
+            if let Some(ref sp) = proj.source_path {
+                let sp_path = PathBuf::from(sp);
+                if sp_path.is_file() {
+                    let norm_src = normalize_path(&sp_path);
+                    if let Ok(dyn_img) = image::open(&norm_src) {
+                        let rgba = dyn_img.to_rgba8();
+                        let (sw, sh) = rgba.dimensions();
+                        let thumb = make_thumbnail(&rgba, 192);
+                        if let Ok(prev_b64) = encode_png_b64(&thumb) {
+                            let sname = norm_src
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("original.png")
+                                .to_string();
+                            source_meta = Some((sname, sw, sh, prev_b64));
+                            loaded_source = Some((norm_src, Arc::new(rgba)));
+                        }
+                    }
+                }
+            }
+
+            let resp = project::build_load_response(
+                &norm,
+                proj,
+                canvas_img.as_ref(),
+                &frame_imgs,
+                source_meta,
+            )?;
+            Ok((resp, loaded_source))
+        },
+    )
+    .await
+    .map_err(|e| format!("Error interno cargando proyecto: {e}"))??;
+
+    if let Ok(mut guard) = state.lock() {
+        if let Some((src_path, src_img)) = maybe_source {
+            guard.source_path = Some(src_path);
+            guard.source_image = Some(src_img);
+            guard.bg_cache = None;
+        } else {
+            guard.source_path = None;
+            guard.source_image = None;
+            guard.bg_cache = None;
+        }
+    }
+
+    Ok(resp)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -745,6 +822,8 @@ fn main() {
             get_ai_config,
             save_ai_config,
             ai_copilot_chat,
+            save_project_file,
+            load_project_file,
         ])
         .run(tauri::generate_context!())
         .expect("Error ejecutando PIXELAR-R");

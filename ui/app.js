@@ -18,6 +18,7 @@ const state = {
   mode: 'single', // 'single' | 'sheet'
   hasImage: false,
   sourcePath: null,
+  currentProjectPath: null,
   sheetSourceKind: null, // 'strip' | 'folder'
   sheetSourcePath: null,
   unityFilename: 'spr_sprite_64x64.png',
@@ -558,6 +559,7 @@ function buildExportRgbaPayload() {
 // UI Wiring
 // ---------------------------------------------------------------------------
 function setExportEnabled(on) {
+  $('btn-save-project').disabled = !on;
   $('btn-export-output').disabled = !on;
   $('btn-export-unity').disabled = !on;
   $('btn-save-as').disabled = !on;
@@ -711,11 +713,145 @@ function syncUiFromConfig() {
   });
 }
 
-// Button & control listeners
-async function openImageByPath(path) {
+function applyModeUi(mode) {
+  state.mode = mode;
+  const isSheet = mode === 'sheet';
+  $('mode-single-btn').className = isSheet
+    ? 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors'
+    : 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
+  $('mode-sheet-btn').className = isSheet
+    ? 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors'
+    : 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+  $('btn-open-image').classList.toggle('hidden', isSheet);
+  $('btn-open-strip').classList.toggle('hidden', !isSheet);
+  $('btn-open-folder').classList.toggle('hidden', !isSheet);
+  $('anim-bar').classList.toggle('hidden', !isSheet);
+}
+
+async function openProjectByPath(path) {
   if (isOpeningFile) return;
   isOpeningFile = true;
-  state.mode = 'single';
+  showView('editor');
+  $('lbl-rust-status').textContent = '● Cargando proyecto .pixelar...';
+
+  try {
+    const res = await invoke('load_project_file', { path });
+    stopAnimation();
+    applyModeUi(res.mode === 'sheet' ? 'sheet' : 'single');
+    state.currentProjectPath = res.path;
+    state.cfg = { ...state.cfg, ...res.config };
+    state.unityFilename = res.unity_filename || 'spr_sprite_64x64.png';
+    state.sourcePath = res.source_path || null;
+    state.hasImage = !!res.source_preview_png_b64;
+    state.undoStack = [];
+    state.redoStack = [];
+    state.selection = null;
+    updateSelectionLabel();
+
+    if (res.source_preview_png_b64) {
+      $('img-original').src = `data:image/png;base64,${res.source_preview_png_b64}`;
+      $('img-original').classList.remove('hidden');
+      $('lbl-orig-empty').classList.add('hidden');
+      $('lbl-orig-dims').textContent = `${res.source_width}×${res.source_height}`;
+    } else {
+      $('img-original').classList.add('hidden');
+      $('lbl-orig-empty').classList.remove('hidden');
+      $('lbl-orig-dims').textContent = '—';
+    }
+
+    if (state.mode === 'sheet' && res.frames && res.frames.length) {
+      state.frames = res.frames.map((f) => ({ w: f.width, h: f.height, rgba: b64ToBytes(f.rgba_b64) }));
+      $('sel-fps').value = String(res.fps || 8);
+      loadAnimFrame(res.anim_idx || 0, true);
+      $('lbl-canvas-meta').textContent = `${state.frames.length} frames • ${res.width}×${res.height} px • PPU ${state.cfg.pixels_per_unit}`;
+    } else if (res.rgba_b64) {
+      state.frames = [];
+      state.imgW = res.width;
+      state.imgH = res.height;
+      state.rgba = b64ToBytes(res.rgba_b64);
+      $('lbl-canvas-meta').textContent = `${res.width}×${res.height} px • ${res.color_count} colores • PPU ${state.cfg.pixels_per_unit}`;
+    }
+
+    state.spritePalette = res.palette || [];
+    state.showGrid = !!res.show_grid;
+    $('chk-grid').checked = state.showGrid;
+    setPrimaryColor(res.primary_color || '#100e18');
+    state.secondaryColor = (res.secondary_color || '#ffffff').toLowerCase();
+    $('secondary-color-dot').style.background = state.secondaryColor;
+    selectBrush(res.brush_size || 1);
+    syncUiFromConfig();
+    renderSwatches();
+
+    $('canvas-empty-hint').classList.add('hidden');
+    $('lbl-file-info').textContent = `${res.filename} (Proyecto)`;
+    $('lbl-unity-name').textContent = `Unity: ${state.unityFilename}`;
+    $('lbl-rust-status').textContent = `✓ Proyecto cargado: ${res.filename}`;
+    setExportEnabled(true);
+    recordRecentFile(res.path, res.filename, `PROYECTO • ${res.width}×${res.height} px`, `data:image/png;base64,${res.thumb_png_b64}`);
+    fitToView();
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ ${err}`;
+    if (String(err).includes('no existe')) {
+      removeRecentFile(path);
+    }
+  } finally {
+    isOpeningFile = false;
+  }
+}
+
+async function saveProject(saveAs = false) {
+  if (!state.rgba && !state.frames.length) return;
+  let targetPath = !saveAs ? state.currentProjectPath : null;
+  if (!targetPath) {
+    const defaultName = state.unityFilename.replace(/\.png$/i, '') + '.pixelar';
+    targetPath = await dialog().save({
+      defaultPath: defaultName,
+      filters: [{ name: 'Proyecto PIXELAR-R', extensions: ['pixelar'] }],
+    });
+    if (!targetPath) return;
+  }
+
+  try {
+    syncActiveFrameFromCanvas();
+    const req = {
+      output_path: targetPath,
+      mode: state.mode,
+      unity_filename: state.unityFilename,
+      config: state.cfg,
+      source_path: state.sourcePath,
+      width: state.imgW,
+      height: state.imgH,
+      rgba_b64: state.rgba ? bytesToB64(state.rgba) : null,
+      frames: state.mode === 'sheet'
+        ? state.frames.map((f) => ({ width: f.w, height: f.h, rgba_b64: bytesToB64(f.rgba) }))
+        : [],
+      fps: parseInt($('sel-fps').value, 10) || 8,
+      anim_idx: state.animIdx || 0,
+      primary_color: state.primaryColor,
+      secondary_color: state.secondaryColor,
+      brush_size: state.brushSize,
+      show_grid: state.showGrid,
+    };
+
+    const saved = await invoke('save_project_file', { request: req });
+    state.currentProjectPath = saved.path;
+    $('lbl-file-info').textContent = `${saved.filename} (Proyecto)`;
+    $('lbl-rust-status').textContent = `✓ Proyecto guardado: ${saved.filename}`;
+    recordRecentFile(saved.path, saved.filename, `PROYECTO • ${saved.width}×${saved.height} px`, `data:image/png;base64,${saved.thumb_png_b64}`);
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ Error guardando proyecto: ${err}`;
+  }
+}
+
+// Button & control listeners
+async function openImageByPath(path) {
+  if (String(path).toLowerCase().endsWith('.pixelar')) {
+    return openProjectByPath(path);
+  }
+  if (isOpeningFile) return;
+  isOpeningFile = true;
+  applyModeUi('single');
+  state.currentProjectPath = null;
   showView('editor');
   $('lbl-rust-status').textContent = '● Cargando imagen...';
 
@@ -742,15 +878,23 @@ async function openImageByPath(path) {
 }
 
 async function promptOpenImage() {
-  const path = await dialog().open({ multiple: false, filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+  const path = await dialog().open({
+    multiple: false,
+    filters: [
+      { name: 'Imágenes y Proyectos PIXELAR-R', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'pixelar'] },
+      { name: 'Proyectos PIXELAR-R', extensions: ['pixelar'] },
+      { name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] },
+    ],
+  });
   if (!path) return;
   await openImageByPath(path);
 }
 
 function createBlankCanvas(w = state.cfg.target_width, h = state.cfg.target_height) {
-  state.mode = 'single';
+  applyModeUi('single');
   state.hasImage = false;
   state.sourcePath = null;
+  state.currentProjectPath = null;
   state.imgW = w;
   state.imgH = h;
   state.rgba = new Uint8ClampedArray(w * h * 4);
@@ -944,6 +1088,7 @@ $('mode-sheet-btn').onclick = () => {
   $('lbl-center-title').textContent = 'Editor Animado';
 };
 
+$('btn-save-project').onclick = () => saveProject(false);
 $('btn-export-output').onclick = async () => {
   const payload = buildExportRgbaPayload();
   const saved = await invoke('export_to_default_output', { ...payload, filename: state.unityFilename });
@@ -1117,6 +1262,7 @@ $('btn-reset-cfg').onclick = () => {
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); promptOpenImage(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); createBlankCanvas(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); $('btn-batch').click(); return; }
