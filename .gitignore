@@ -10,7 +10,6 @@ src-tauri/WixTools/
 
 # Runtime exports & local outputs
 /output/
-/site/downloads/
 
 # Frontend / Node (if used)
 /dist/
