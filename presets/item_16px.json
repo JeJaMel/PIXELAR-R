@@ -1,0 +1,22 @@
+{
+  "name": "Ítem / Proyectil 16px",
+  "description": "Ítems, pociones, monedas y proyectiles centrados (Center) en 16x16.",
+  "config": {
+    "target_width": 16,
+    "target_height": 16,
+    "pixels_per_unit": 64,
+    "alignment": "center",
+    "padding": 1,
+    "remove_background": true,
+    "bg_mode": "flood_fill",
+    "bg_tolerance": 30,
+    "despill": true,
+    "erode_edges": 0,
+    "remove_interior_holes": false,
+    "sampling_mode": "dominant",
+    "alpha_threshold": 128,
+    "max_colors": 16,
+    "palette_path": null,
+    "outline_mode": "dark_auto"
+  }
+}

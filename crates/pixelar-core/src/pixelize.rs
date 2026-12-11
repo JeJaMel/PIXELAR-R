@@ -1,0 +1,577 @@
+//! Pixelado real, detección de grilla IA, alfa binario, cuantización Median-Cut, paletas .hex y contorno 1px.
+
+use crate::config::{OutlineMode, SamplingMode};
+use image::{Rgba, RgbaImage};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+/// Recorta los bordes completamente transparentes alrededor del sprite.
+pub fn auto_crop(image: &RgbaImage) -> RgbaImage {
+    let (w, h) = image.dimensions();
+    let raw = image.as_raw();
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut found = false;
+
+    for y in 0..h {
+        for x in 0..w {
+            let off = ((y * w + x) * 4) as usize;
+            if raw[off + 3] > 0 {
+                found = true;
+                if x < min_x {
+                    min_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+        }
+    }
+
+    if !found {
+        return image.clone();
+    }
+
+    let cw = max_x - min_x + 1;
+    let ch = max_y - min_y + 1;
+    let mut out = RgbaImage::new(cw, ch);
+    for y in 0..ch {
+        let src_start = (((min_y + y) * w + min_x) * 4) as usize;
+        let dst_start = ((y * cw) * 4) as usize;
+        let len = (cw * 4) as usize;
+        out.as_mut()[dst_start..dst_start + len].copy_from_slice(&raw[src_start..src_start + len]);
+    }
+    out
+}
+
+/// Calcula el tamaño ajustado manteniendo relación de aspecto dentro de `max_size`.
+pub fn compute_fitted_size(src: (u32, u32), max_size: (u32, u32)) -> (u32, u32) {
+    let (sw, sh) = src;
+    let mw = max_size.0.max(1);
+    let mh = max_size.1.max(1);
+    if sw == 0 || sh == 0 {
+        return (1, 1);
+    }
+    let scale = (mw as f64 / sw as f64).min(mh as f64 / sh as f64);
+    let nw = ((sw as f64 * scale).round() as u32).clamp(1, mw);
+    let nh = ((sh as f64 * scale).round() as u32).clamp(1, mh);
+    (nw, nh)
+}
+
+/// Detecta el tamaño del píxel virtual (periodo P >= 3) por autocorrelación de gradientes.
+pub fn detect_pixel_grid_size(image: &RgbaImage) -> Option<u32> {
+    let cropped = auto_crop(image);
+    let (w, h) = cropped.dimensions();
+    let max_period = (w.min(h) / 10).min(64) as usize;
+    if max_period < 3 {
+        return None;
+    }
+
+    let wu = w as usize;
+    let hu = h as usize;
+    let raw = cropped.as_raw();
+
+    let mut gx = vec![0.0f64; wu.saturating_sub(1)];
+    for y in 0..hu {
+        for x in 0..wu - 1 {
+            let a = (y * wu + x) * 4;
+            let b = a + 4;
+            gx[x] += (raw[b] as f64 - raw[a] as f64).abs()
+                + (raw[b + 1] as f64 - raw[a + 1] as f64).abs()
+                + (raw[b + 2] as f64 - raw[a + 2] as f64).abs();
+        }
+    }
+
+    let mut gy = vec![0.0f64; hu.saturating_sub(1)];
+    for y in 0..hu - 1 {
+        for x in 0..wu {
+            let a = (y * wu + x) * 4;
+            let b = ((y + 1) * wu + x) * 4;
+            gy[y] += (raw[b] as f64 - raw[a] as f64).abs()
+                + (raw[b + 1] as f64 - raw[a + 1] as f64).abs()
+                + (raw[b + 2] as f64 - raw[a + 2] as f64).abs();
+        }
+    }
+
+    fn autocorr(profile: &[f64], max_lag: usize) -> Vec<f64> {
+        let mut scores = vec![0.0f64; max_lag + 1];
+        if profile.is_empty() {
+            return scores;
+        }
+        let mean = profile.iter().sum::<f64>() / profile.len() as f64;
+        let centered: Vec<f64> = profile.iter().map(|v| v - mean).collect();
+        let denom: f64 = centered.iter().map(|v| v * v).sum();
+        if denom < 1e-6 {
+            return scores;
+        }
+        for lag in 3..=max_lag {
+            if lag >= centered.len() {
+                break;
+            }
+            let num: f64 = centered[..centered.len() - lag]
+                .iter()
+                .zip(&centered[lag..])
+                .map(|(a, b)| a * b)
+                .sum();
+            scores[lag] = num / denom;
+        }
+        scores
+    }
+
+    let sx = autocorr(&gx, max_period);
+    let sy = autocorr(&gy, max_period);
+    let combined: Vec<f64> = (0..=max_period).map(|i| 0.5 * (sx[i] + sy[i])).collect();
+
+    let mut best_p: Option<usize> = None;
+    let mut best_score = 0.0f64;
+    for p in 3..max_period {
+        let val = combined[p];
+        if val > 0.16 && val >= combined[p - 1] && val >= combined[p + 1] {
+            if best_p.is_none() || val > best_score * 1.35 {
+                best_p = Some(p);
+                best_score = val;
+                if val >= 0.30 {
+                    break;
+                }
+            }
+        }
+    }
+    best_p.map(|p| p as u32)
+}
+
+fn downscale_block_center(image: &RgbaImage, new_size: (u32, u32)) -> RgbaImage {
+    let (sw, sh) = image.dimensions();
+    let (nw, nh) = (new_size.0.max(1), new_size.1.max(1));
+    let mut out = RgbaImage::new(nw, nh);
+    let raw = image.as_raw();
+    let out_raw = out.as_mut();
+
+    for oy in 0..nh {
+        let sy = (((oy as f64 + 0.5) * sh as f64 / nh as f64) as u32).min(sh - 1);
+        for ox in 0..nw {
+            let sx = (((ox as f64 + 0.5) * sw as f64 / nw as f64) as u32).min(sw - 1);
+            let s = ((sy * sw + sx) * 4) as usize;
+            let d = ((oy * nw + ox) * 4) as usize;
+            out_raw[d..d + 4].copy_from_slice(&raw[s..s + 4]);
+        }
+    }
+    out
+}
+
+fn downscale_dominant(image: &RgbaImage, new_size: (u32, u32), alpha_threshold: u8) -> RgbaImage {
+    let (sw, sh) = image.dimensions();
+    let (nw, nh) = (new_size.0.max(1), new_size.1.max(1));
+    if sw < nw || sh < nh {
+        return downscale_block_center(image, new_size);
+    }
+
+    let mut out = RgbaImage::new(nw, nh);
+    let raw = image.as_raw();
+    let out_raw = out.as_mut();
+
+    let mut counts = vec![0u32; 4096];
+    let mut touched_bins: Vec<usize> = Vec::with_capacity(64);
+    let mut win_r: Vec<u8> = Vec::new();
+    let mut win_g: Vec<u8> = Vec::new();
+    let mut win_b: Vec<u8> = Vec::new();
+
+    for oy in 0..nh {
+        let y0 = (oy as u64 * sh as u64 / nh as u64) as u32;
+        let y1 = (((oy + 1) as u64 * sh as u64 / nh as u64) as u32).max(y0 + 1).min(sh);
+        for ox in 0..nw {
+            let x0 = (ox as u64 * sw as u64 / nw as u64) as u32;
+            let x1 = (((ox + 1) as u64 * sw as u64 / nw as u64) as u32).max(x0 + 1).min(sw);
+
+            let mut alpha_sum = 0u64;
+            let mut block_pixels = 0u64;
+            touched_bins.clear();
+
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let s = ((y * sw + x) * 4) as usize;
+                    let a = raw[s + 3];
+                    alpha_sum += a as u64;
+                    block_pixels += 1;
+                    if a >= alpha_threshold {
+                        let bin = (((raw[s] as usize) >> 4) << 8)
+                            | (((raw[s + 1] as usize) >> 4) << 4)
+                            | ((raw[s + 2] as usize) >> 4);
+                        if counts[bin] == 0 {
+                            touched_bins.push(bin);
+                        }
+                        counts[bin] += 1;
+                    }
+                }
+            }
+
+            if block_pixels == 0 || (alpha_sum as f64 / block_pixels as f64) < alpha_threshold as f64 {
+                for &b in &touched_bins {
+                    counts[b] = 0;
+                }
+                continue;
+            }
+
+            let mut best_bin = 0usize;
+            let mut best_cnt = 0u32;
+            for &b in &touched_bins {
+                if counts[b] > best_cnt {
+                    best_cnt = counts[b];
+                    best_bin = b;
+                }
+                counts[b] = 0;
+            }
+            if best_cnt == 0 {
+                continue;
+            }
+
+            win_r.clear();
+            win_g.clear();
+            win_b.clear();
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let s = ((y * sw + x) * 4) as usize;
+                    if raw[s + 3] >= alpha_threshold {
+                        let bin = (((raw[s] as usize) >> 4) << 8)
+                            | (((raw[s + 1] as usize) >> 4) << 4)
+                            | ((raw[s + 2] as usize) >> 4);
+                        if bin == best_bin {
+                            win_r.push(raw[s]);
+                            win_g.push(raw[s + 1]);
+                            win_b.push(raw[s + 2]);
+                        }
+                    }
+                }
+            }
+
+            if !win_r.is_empty() {
+                win_r.sort_unstable();
+                win_g.sort_unstable();
+                win_b.sort_unstable();
+                let mid = win_r.len() / 2;
+                let d = ((oy * nw + ox) * 4) as usize;
+                out_raw[d] = win_r[mid];
+                out_raw[d + 1] = win_g[mid];
+                out_raw[d + 2] = win_b[mid];
+                out_raw[d + 3] = 255;
+            }
+        }
+    }
+    out
+}
+
+/// Fuerza el canal alfa a valores estrictamente binarios (0 o 255).
+pub fn binarize_alpha(image: &mut RgbaImage, threshold: u8) {
+    let raw = image.as_mut();
+    for px in raw.chunks_exact_mut(4) {
+        if px[3] >= threshold {
+            px[3] = 255;
+        } else {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+            px[3] = 0;
+        }
+    }
+}
+
+/// Carga una paleta `.hex` (un color RRGGBB por línea).
+pub fn load_hex_palette(path: &Path) -> Result<Vec<[u8; 3]>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("Error leyendo paleta: {e}"))?;
+    let mut colors = Vec::new();
+    for raw_line in text.lines() {
+        let mut line = raw_line.trim();
+        if line.is_empty() || line.starts_with("//") || line.starts_with(';') {
+            continue;
+        }
+        if let Some(stripped) = line.strip_prefix('#') {
+            line = stripped.trim();
+        }
+        if line.len() != 6 {
+            continue;
+        }
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&line[0..2], 16),
+            u8::from_str_radix(&line[2..4], 16),
+            u8::from_str_radix(&line[4..6], 16),
+        ) {
+            colors.push([r, g, b]);
+        }
+    }
+    if colors.is_empty() {
+        return Err(format!("No se encontraron colores hex válidos en {}", path.display()));
+    }
+    Ok(colors)
+}
+
+/// Mapea cada píxel opaco al color más cercano de la paleta usando distancia perceptual ponderada.
+pub fn quantize_to_palette(image: &mut RgbaImage, palette: &[[u8; 3]]) {
+    if palette.is_empty() {
+        return;
+    }
+    for px in image.as_mut().chunks_exact_mut(4) {
+        if px[3] == 0 {
+            continue;
+        }
+        let r = px[0] as i32;
+        let g = px[1] as i32;
+        let b = px[2] as i32;
+        let mut best_dist = i64::MAX;
+        let mut best_col = palette[0];
+        for &c in palette {
+            let dr = (r - c[0] as i32) as i64;
+            let dg = (g - c[1] as i32) as i64;
+            let db = (b - c[2] as i32) as i64;
+            let d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+            if d < best_dist {
+                best_dist = d;
+                best_col = c;
+            }
+        }
+        px[0] = best_col[0];
+        px[1] = best_col[1];
+        px[2] = best_col[2];
+    }
+}
+
+/// Construye una paleta de hasta `max_colors` usando Median-Cut determinista sin dithering.
+pub fn build_median_cut_palette(pixels: &[[u8; 3]], max_colors: usize) -> Vec<[u8; 3]> {
+    if pixels.is_empty() || max_colors == 0 {
+        return Vec::new();
+    }
+    let unique: BTreeSet<[u8; 3]> = pixels.iter().copied().collect();
+    if unique.len() <= max_colors {
+        return unique.into_iter().collect();
+    }
+
+    let mut buckets: Vec<Vec<[u8; 3]>> = vec![pixels.to_vec()];
+    while buckets.len() < max_colors {
+        // Elegir el bucket con mayor rango de color (y al menos 2 elementos)
+        let mut best_idx = None;
+        let mut best_range = 0u8;
+        let mut best_channel = 0usize;
+
+        for (i, b) in buckets.iter().enumerate() {
+            if b.len() < 2 {
+                continue;
+            }
+            let (mut rmin, mut rmax) = (255u8, 0u8);
+            let (mut gmin, mut gmax) = (255u8, 0u8);
+            let (mut bmin, mut bmax) = (255u8, 0u8);
+            for p in b {
+                rmin = rmin.min(p[0]);
+                rmax = rmax.max(p[0]);
+                gmin = gmin.min(p[1]);
+                gmax = gmax.max(p[1]);
+                bmin = bmin.min(p[2]);
+                bmax = bmax.max(p[2]);
+            }
+            let rr = rmax - rmin;
+            let gr = gmax - gmin;
+            let br = bmax - bmin;
+            let (ch, range) = if gr >= rr && gr >= br {
+                (1, gr)
+            } else if rr >= br {
+                (0, rr)
+            } else {
+                (2, br)
+            };
+            if range > best_range {
+                best_range = range;
+                best_idx = Some(i);
+                best_channel = ch;
+            }
+        }
+
+        let Some(idx) = best_idx else { break };
+        if best_range == 0 {
+            break;
+        }
+        let mut bucket = buckets.swap_remove(idx);
+        bucket.sort_unstable_by_key(|p| (p[best_channel], p[0], p[1], p[2]));
+        let mid = bucket.len() / 2;
+        let right = bucket.split_off(mid);
+        buckets.push(bucket);
+        buckets.push(right);
+    }
+
+    buckets
+        .into_iter()
+        .filter(|b| !b.is_empty())
+        .map(|b| {
+            let n = b.len() as u64;
+            let sr: u64 = b.iter().map(|p| p[0] as u64).sum();
+            let sg: u64 = b.iter().map(|p| p[1] as u64).sum();
+            let sb: u64 = b.iter().map(|p| p[2] as u64).sum();
+            [
+                ((sr + n / 2) / n) as u8,
+                ((sg + n / 2) / n) as u8,
+                ((sb + n / 2) / n) as u8,
+            ]
+        })
+        .collect()
+}
+
+/// Reduce la imagen a un máximo de `max_colors` colores únicos opacos sin dithering.
+pub fn quantize_colors(image: &mut RgbaImage, max_colors: usize) {
+    if max_colors == 0 {
+        return;
+    }
+    let opaque: Vec<[u8; 3]> = image
+        .as_raw()
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
+    if opaque.is_empty() {
+        return;
+    }
+    let palette = build_median_cut_palette(&opaque, max_colors);
+    quantize_to_palette(image, &palette);
+}
+
+/// Añade un contorno pixel art 4-conectado de 1 px expandiendo 1 px por lado.
+pub fn add_pixel_outline(image: &RgbaImage, mode: OutlineMode) -> RgbaImage {
+    if mode == OutlineMode::None {
+        return image.clone();
+    }
+    let (w, h) = image.dimensions();
+    let nw = w + 2;
+    let nh = h + 2;
+    let mut padded = RgbaImage::new(nw, nh);
+
+    for y in 0..h {
+        for x in 0..w {
+            padded.put_pixel(x + 1, y + 1, *image.get_pixel(x, y));
+        }
+    }
+
+    let snap = padded.as_raw().to_vec();
+    let nwu = nw as usize;
+    let nhu = nh as usize;
+    let out_raw = padded.as_mut();
+
+    for y in 0..nhu {
+        for x in 0..nwu {
+            let idx = y * nwu + x;
+            if snap[idx * 4 + 3] > 0 {
+                continue;
+            }
+            let mut sum = [0u32; 3];
+            let mut cnt = 0u32;
+            let neighbors = [
+                (x > 0).then(|| idx - 1),
+                (x + 1 < nwu).then(|| idx + 1),
+                (y > 0).then(|| idx - nwu),
+                (y + 1 < nhu).then(|| idx + nwu),
+            ];
+            for n_opt in neighbors.into_iter().flatten() {
+                if snap[n_opt * 4 + 3] > 0 {
+                    sum[0] += snap[n_opt * 4] as u32;
+                    sum[1] += snap[n_opt * 4 + 1] as u32;
+                    sum[2] += snap[n_opt * 4 + 2] as u32;
+                    cnt += 1;
+                }
+            }
+            if cnt == 0 {
+                continue;
+            }
+
+            let off = idx * 4;
+            match mode {
+                OutlineMode::Black => {
+                    out_raw[off] = 16;
+                    out_raw[off + 1] = 14;
+                    out_raw[off + 2] = 24;
+                    out_raw[off + 3] = 255;
+                }
+                OutlineMode::DarkAuto => {
+                    out_raw[off] = ((sum[0] as f32 / cnt as f32) * 0.25).round().clamp(10.0, 255.0) as u8;
+                    out_raw[off + 1] = ((sum[1] as f32 / cnt as f32) * 0.25).round().clamp(10.0, 255.0) as u8;
+                    out_raw[off + 2] = ((sum[2] as f32 / cnt as f32) * 0.25).round().clamp(10.0, 255.0) as u8;
+                    out_raw[off + 3] = 255;
+                }
+                OutlineMode::None => {}
+            }
+        }
+    }
+    padded
+}
+
+/// Convierte una imagen a pixel art limpio ajustado dentro de `target_size`.
+pub fn pixelize_sprite(
+    image: &RgbaImage,
+    target_size: (u32, u32),
+    alpha_threshold: u8,
+    max_colors: Option<usize>,
+    palette_path: Option<&Path>,
+    sampling_mode: SamplingMode,
+    outline_mode: OutlineMode,
+) -> Result<RgbaImage, String> {
+    let has_opaque = image.as_raw().chunks_exact(4).any(|p| p[3] > 0);
+    if !has_opaque {
+        return Ok(RgbaImage::from_pixel(
+            target_size.0.max(1),
+            target_size.1.max(1),
+            Rgba([0, 0, 0, 0]),
+        ));
+    }
+
+    let cropped = auto_crop(image);
+    let effective_target =
+        if outline_mode != OutlineMode::None && target_size.0 >= 4 && target_size.1 >= 4 {
+            (target_size.0 - 2, target_size.1 - 2)
+        } else {
+            target_size
+        };
+
+    let fitted = compute_fitted_size(cropped.dimensions(), effective_target);
+    let mut resized = match sampling_mode {
+        SamplingMode::AutoGrid => {
+            if let Some(period) = detect_pixel_grid_size(&cropped) {
+                let nw = ((cropped.width() as f64 / period as f64).round() as u32).max(1);
+                let nh = ((cropped.height() as f64 / period as f64).round() as u32).max(1);
+                let snapped = downscale_dominant(&cropped, (nw, nh), alpha_threshold);
+                if nw <= effective_target.0 && nh <= effective_target.1 {
+                    snapped
+                } else {
+                    let final_fit = compute_fitted_size((nw, nh), effective_target);
+                    downscale_dominant(&snapped, final_fit, alpha_threshold)
+                }
+            } else {
+                downscale_dominant(&cropped, fitted, alpha_threshold)
+            }
+        }
+        SamplingMode::Nearest => image::imageops::resize(
+            &cropped,
+            fitted.0,
+            fitted.1,
+            image::imageops::FilterType::Nearest,
+        ),
+        SamplingMode::BlockCenter => downscale_block_center(&cropped, fitted),
+        SamplingMode::Dominant => downscale_dominant(&cropped, fitted, alpha_threshold),
+    };
+
+    binarize_alpha(&mut resized, alpha_threshold);
+
+    if let Some(pal_p) = palette_path {
+        let pal = load_hex_palette(pal_p)?;
+        quantize_to_palette(&mut resized, &pal);
+    } else if let Some(n) = max_colors {
+        quantize_colors(&mut resized, n);
+    }
+
+    if outline_mode != OutlineMode::None {
+        resized = add_pixel_outline(&resized, outline_mode);
+    }
+
+    Ok(resized)
+}

@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PIXELAR-R — AI to Unity 2D Pixel Art Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'primary': '#4EDEA3',
+            'on-primary': '#003824',
+            'primary-container': '#10B981',
+            'on-primary-container': '#002113',
+            'secondary': '#FFB95F',
+            'on-secondary': '#472A00',
+            'error': '#FFB4AB',
+            'error-container': '#93000A',
+            'on-error-container': '#FFDAD6',
+            'background': '#121317',
+            'surface': '#121317',
+            'surface-dim': '#121317',
+            'surface-container-lowest': '#0D0E12',
+            'surface-container-low': '#1A1B20',
+            'surface-container': '#1F1F24',
+            'surface-container-high': '#292A2E',
+            'surface-container-highest': '#343439',
+            'on-surface': '#E3E2E7',
+            'on-surface-variant': '#BBCABF',
+            'outline': '#86948A',
+            'outline-variant': '#3C4A42',
+            'inverse-surface': '#E3E2E7',
+          },
+          fontFamily: {
+            'display': ['"Alata"', 'sans-serif'],
+            'headline': ['"Alata"', 'sans-serif'],
+            'title': ['"Instrument Sans"', 'sans-serif'],
+            'body': ['"Instrument Sans"', 'sans-serif'],
+            'label': ['"Instrument Sans"', 'sans-serif'],
+            'mono': ['"Red Hat Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    html, body { height: 100%; overflow: hidden; user-select: none; }
+    .material-symbols-outlined {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      vertical-align: middle; font-size: 18px;
+    }
+    .pixelated { image-rendering: pixelated; image-rendering: crisp-edges; }
+    .pixel-checkerboard {
+      background-color: #121317;
+      background-image:
+        linear-gradient(45deg, #1A1B20 25%, transparent 25%),
+        linear-gradient(-45deg, #1A1B20 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1A1B20 75%),
+        linear-gradient(-45deg, transparent 75%, #1A1B20 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0D0E12; }
+    ::-webkit-scrollbar-thumb { background: #343439; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #4EDEA3; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased h-screen flex flex-col">
+
+  <!-- ==================== VIEW 1: PANTALLA DE INICIO (STITCH) ==================== -->
+  <div id="view-home" class="flex-1 flex flex-col min-h-0">
+    <!-- Home Top Bar -->
+    <header class="border-b border-outline-variant bg-surface-container-lowest px-4 py-2 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2.5">
+        <span class="material-symbols-outlined text-primary">grid_on</span>
+        <span class="font-headline text-sm tracking-wide text-on-surface">PIXELAR<span class="text-primary">-R</span> — AI to Unity 2D Pixel Art Studio</span>
+        <span class="font-mono text-[11px] text-outline">[Inicio]</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-[11px] text-primary">● Motor Rust local listo</span>
+        <button id="home-btn-go-editor" type="button" class="px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+          Ir al Editor →
+        </button>
+      </div>
+    </header>
+
+    <!-- Split Launchpad -->
+    <div class="flex-1 grid grid-cols-1 lg:grid-cols-[276px_1fr] divide-y lg:divide-y-0 lg:divide-x divide-outline-variant min-h-0 overflow-hidden">
+      <!-- Left Sidebar -->
+      <aside class="bg-surface-container-low p-4 flex flex-col justify-between gap-4 overflow-y-auto">
+        <div class="flex flex-col gap-4">
+          <div class="flex flex-col gap-1.5">
+            <span class="text-[11px] font-semibold text-on-surface-variant tracking-wide px-1">ACCIONES RÁPIDAS</span>
+
+            <button id="home-open-image" type="button" class="w-full inline-flex items-center justify-between px-3 py-2 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container transition-colors">
+              <span class="inline-flex items-center gap-2">
+                <span class="material-symbols-outlined text-base">folder_open</span>
+                <span>Abrir imagen...</span>
+              </span>
+              <span class="font-mono text-[10px] opacity-80">Ctrl+O</span>
+            </button>
+
+            <button id="home-new-canvas" type="button" class="w-full inline-flex items-center justify-between px-3 py-2 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+              <span class="inline-flex items-center gap-2">
+                <span class="material-symbols-outlined text-base text-primary">add_box</span>
+                <span>Nuevo lienzo vacío</span>
+              </span>
+              <span class="font-mono text-[10px] text-outline">Ctrl+N</span>
+            </button>
+
+            <button id="home-batch" type="button" class="w-full inline-flex items-center justify-between px-3 py-2 rounded bg-surface-container text-on-surface border border-outline-variant text-xs font-semibold hover:border-secondary transition-colors">
+              <span class="inline-flex items-center gap-2">
+                <span class="material-symbols-outlined text-base text-secondary">layers</span>
+                <span>Lote (Batch)...</span>
+              </span>
+              <span class="font-mono text-[10px] text-outline">Ctrl+B</span>
+            </button>
+
+            <button id="home-import-sheet" type="button" class="w-full inline-flex items-center justify-between px-3 py-2 rounded bg-surface-container text-on-surface border border-outline-variant text-xs font-semibold hover:bg-surface-container-high transition-colors">
+              <span class="inline-flex items-center gap-2">
+                <span class="material-symbols-outlined text-base text-on-surface-variant">grid_view</span>
+                <span>Importar Sprite Sheet</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="h-px bg-outline-variant"></div>
+
+          <!-- Local Unity Paths -->
+          <div class="flex flex-col gap-2">
+            <span class="text-[11px] font-semibold text-on-surface-variant tracking-wide px-1">RUTAS LOCALES (DISCO)</span>
+            <button id="home-pick-unity" type="button" class="text-left rounded bg-surface-container-lowest border border-outline-variant hover:border-primary p-2.5 flex flex-col gap-1 transition-colors">
+              <div class="flex items-center justify-between w-full">
+                <span class="text-[11px] text-on-surface-variant">Proyecto Unity 6</span>
+                <span class="font-mono text-[10px] text-primary">PPU 64</span>
+              </div>
+              <span id="home-unity-path" class="font-mono text-[11px] text-on-surface truncate w-full">Clic para elegir Assets/Sprites/PixelArt...</span>
+            </button>
+
+            <div class="rounded bg-surface-container-lowest border border-outline-variant p-2.5 flex flex-col gap-1">
+              <span class="text-[11px] text-on-surface-variant">Carpeta output/</span>
+              <span id="home-output-path" class="font-mono text-[11px] text-on-surface truncate">.\output\</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Copilot Card -->
+        <article class="rounded bg-surface-container border border-outline-variant p-3 flex flex-col gap-2">
+          <header class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold text-on-surface">Copiloto IA</h3>
+            <span class="font-mono text-[10px] text-secondary">API Local</span>
+          </header>
+          <p class="text-[11px] text-on-surface-variant leading-relaxed">
+            OpenCode Go / Google Gemini listo para orquestar ediciones directas sobre píxeles y frames.
+          </p>
+          <footer class="flex items-center justify-between pt-2 border-t border-outline-variant">
+            <span class="font-mono text-[10px] text-outline">Key en PC</span>
+            <button id="home-config-ai" type="button" class="px-2.5 py-1 rounded bg-surface-container-highest text-on-surface border border-outline-variant text-[11px] font-semibold hover:border-primary">
+              Configurar
+            </button>
+          </footer>
+        </article>
+      </aside>
+
+      <!-- Main Launchpad Workspace -->
+      <main class="bg-surface p-6 flex flex-col gap-6 overflow-y-auto">
+        <!-- Hero & Quick Open Strip -->
+        <section class="rounded-lg bg-surface-container-low border border-outline-variant p-5 flex flex-col gap-3">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 class="font-headline text-xl text-on-surface">Convertidor local a Pixel Art</h1>
+            <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-primary">Rust Engine • rayon</span>
+          </div>
+          <p class="text-xs text-on-surface-variant max-w-2xl">
+            Procesamiento 100% local en memoria: remueve fondos con flood-fill, detecta la grilla IA (Auto-Grid), cuantiza paletas y exporta PNGs listos para Unity 6 (PPU 64).
+          </p>
+          <div class="rounded-md border border-dashed border-outline-variant bg-surface-container-lowest px-4 py-3 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <span class="material-symbols-outlined text-2xl text-primary">upload_file</span>
+              <div class="flex flex-col">
+                <span class="text-xs font-semibold text-on-surface">Abre una imagen PNG / JPG / WebP desde tu PC</span>
+                <span class="font-mono text-[11px] text-outline">Conversión instantánea en milisegundos sin subir nada a la nube</span>
+              </div>
+            </div>
+            <button id="home-browse-btn" type="button" class="shrink-0 px-4 py-1.5 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container transition-colors">
+              Examinar...
+            </button>
+          </div>
+        </section>
+
+        <!-- Resolution Preset Cards -->
+        <section class="flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-on-surface">Plantillas de resolución</h2>
+            <span class="font-mono text-[11px] text-outline">Presets Unity 2D</span>
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <button data-home-preset="item_16px" data-home-size="16" type="button" class="home-preset-card text-left rounded-md bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-1 hover:bg-surface-container-high hover:border-primary transition-colors">
+              <div class="flex items-center justify-between w-full">
+                <span class="font-mono text-sm font-semibold text-on-surface">16×16 px</span>
+                <span class="font-mono text-[10px] text-outline">PPU 64</span>
+              </div>
+              <span class="text-[11px] text-on-surface-variant">Íconos, ítems y proyectiles</span>
+            </button>
+            <button data-home-preset="personaje_32px" data-home-size="32" type="button" class="home-preset-card text-left rounded-md bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-1 hover:bg-surface-container-high hover:border-primary transition-colors">
+              <div class="flex items-center justify-between w-full">
+                <span class="font-mono text-sm font-semibold text-on-surface">32×32 px</span>
+                <span class="font-mono text-[10px] text-outline">PPU 32</span>
+              </div>
+              <span class="text-[11px] text-on-surface-variant">Tilesets y sprites retro</span>
+            </button>
+            <button data-home-preset="personaje_64px" data-home-size="64" type="button" class="home-preset-card text-left rounded-md bg-surface-container border border-primary p-3.5 flex flex-col gap-1 hover:bg-surface-container-high transition-colors">
+              <div class="flex items-center justify-between w-full">
+                <span class="font-mono text-sm font-semibold text-primary">64×64 px</span>
+                <span class="font-mono text-[10px] text-primary">PPU 64 ★</span>
+              </div>
+              <span class="text-[11px] text-on-surface-variant">Base Unity — Personajes RPG</span>
+            </button>
+            <button data-home-preset="personaje_128px" data-home-size="128" type="button" class="home-preset-card text-left rounded-md bg-surface-container-low border border-outline-variant p-3.5 flex flex-col gap-1 hover:bg-surface-container-high hover:border-primary transition-colors">
+              <div class="flex items-center justify-between w-full">
+                <span class="font-mono text-sm font-semibold text-on-surface">128×128 px</span>
+                <span class="font-mono text-[10px] text-outline">PPU 64</span>
+              </div>
+              <span class="text-[11px] text-on-surface-variant">Jefes, retratos y HD pixel art</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Recent Local Files -->
+        <section class="flex flex-col gap-2.5 flex-1">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold text-on-surface">Archivos recientes en disco</h2>
+            <span id="home-recent-count" class="font-mono text-[11px] text-outline">0 archivos</span>
+          </div>
+          <div id="home-recent-list" class="rounded-md bg-surface-container-low border border-outline-variant divide-y divide-outline-variant">
+            <div class="px-4 py-6 text-center text-xs text-outline">
+              Aún no hay archivos recientes. Abre una imagen o exporta tu primer sprite.
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== VIEW 2: EDITOR PIXEL ART ==================== -->
+  <div id="view-editor" class="hidden flex-1 flex flex-col min-h-0">
+
+  <!-- Top Studio Toolbar -->
+  <header class="border-b border-outline-variant bg-surface-container-low px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <div class="flex items-center gap-2.5 flex-wrap">
+      <button id="btn-go-home" type="button" title="Volver a Pantalla de Inicio" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+        <span class="material-symbols-outlined text-primary text-base">home</span>
+        <span>Inicio</span>
+      </button>
+
+      <div class="flex items-center gap-1.5 pr-2 border-r border-outline-variant">
+        <span class="material-symbols-outlined text-primary">grid_on</span>
+        <span class="font-headline text-sm tracking-wide text-on-surface">PIXELAR<span class="text-primary">-R</span></span>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div role="tablist" class="grid grid-cols-2 p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5">
+        <button id="mode-single-btn" type="button" class="px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors">
+          Sprite Individual
+        </button>
+        <button id="mode-sheet-btn" type="button" class="px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors">
+          Sprite Sheet
+        </button>
+      </div>
+
+      <!-- Open Buttons -->
+      <button id="btn-open-image" type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+        <span class="material-symbols-outlined text-primary text-base">folder_open</span>
+        <span>Abrir imagen...</span>
+      </button>
+      <button id="btn-open-strip" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+        <span class="material-symbols-outlined text-primary text-base">view_week</span>
+        <span>Abrir tira IA...</span>
+      </button>
+      <button id="btn-open-folder" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+        <span class="material-symbols-outlined text-primary text-base">create_new_folder</span>
+        <span>Carpeta frames...</span>
+      </button>
+
+      <span id="lbl-file-info" class="font-mono text-[11px] text-on-surface-variant truncate max-w-[240px]">Ninguna imagen cargada</span>
+    </div>
+
+    <!-- Export & Batch Actions -->
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <button id="btn-export-output" disabled type="button" class="disabled:opacity-40 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
+        <span class="material-symbols-outlined text-primary text-base">output</span>
+        <span>output/</span>
+      </button>
+      <button id="btn-export-unity" disabled type="button" class="disabled:opacity-40 inline-flex items-center gap-1 px-3 py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container transition-colors">
+        <span class="material-symbols-outlined text-base">upload_file</span>
+        <span>Exportar a Unity...</span>
+      </button>
+      <button id="btn-save-as" disabled type="button" class="disabled:opacity-40 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:bg-surface-container-highest transition-colors">
+        <span>Guardar como...</span>
+      </button>
+      <button id="btn-batch" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-secondary border border-outline-variant text-xs font-semibold hover:border-secondary transition-colors">
+        <span class="material-symbols-outlined text-base">layers</span>
+        <span>Lote (Batch)</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3-Pane Studio Workspace -->
+  <div class="flex-1 grid grid-cols-[236px_1fr_330px] divide-x divide-outline-variant min-h-0">
+
+    <!-- LEFT DOCK: Original & Color Palette -->
+    <aside class="bg-surface-container-low flex flex-col divide-y divide-outline-variant min-h-0">
+      <!-- Original Reference Card (auto-minimizable) -->
+      <section class="p-3 flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between">
+          <h2 id="lbl-left-title" class="text-xs font-semibold text-on-surface">Original</h2>
+          <div class="flex items-center gap-1.5">
+            <span id="lbl-orig-dims" class="font-mono text-[11px] text-on-surface-variant">—</span>
+            <button id="btn-toggle-ref" type="button" class="w-5 h-5 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high text-xs">▲</button>
+          </div>
+        </div>
+        <div id="orig-preview-box" class="aspect-square max-h-[168px] mx-auto w-full rounded-md bg-surface-container-lowest border border-outline-variant overflow-hidden flex items-center justify-center">
+          <img id="img-original" class="hidden w-full h-full object-contain" alt="Original">
+          <span id="lbl-orig-empty" class="text-[11px] text-outline text-center px-2">Sin imagen</span>
+        </div>
+      </section>
+
+      <!-- Color Palette Card -->
+      <section class="flex-1 p-3 flex flex-col gap-2.5 min-h-0">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold text-on-surface">Paleta de Colores</h2>
+          <span id="lbl-swatch-count" class="font-mono text-[11px] text-primary">0 colores</span>
+        </div>
+
+        <!-- Primary / Secondary Swatch -->
+        <div class="flex items-center gap-1">
+          <button id="btn-primary-swatch" type="button" class="flex-1 flex items-center gap-2 px-2 py-1 rounded bg-surface-container-lowest border border-primary">
+            <span id="primary-color-dot" class="w-4 h-4 rounded-sm border border-outline-variant shrink-0" style="background:#100e18"></span>
+            <span id="primary-color-hex" class="font-mono text-[11px] text-on-surface">#100E18</span>
+          </button>
+          <button id="btn-swap-colors" type="button" title="Intercambiar (X)" class="w-7 h-7 rounded bg-surface-container-high border border-outline-variant flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+            <span class="material-symbols-outlined text-base">swap_horiz</span>
+          </button>
+          <div id="secondary-color-dot" class="w-7 h-7 rounded border border-outline-variant shrink-0 cursor-pointer" style="background:#ffffff" title="Color secundario"></div>
+          <input id="input-color-picker" type="color" value="#100e18" class="hidden">
+        </div>
+
+        <!-- Palette Tabs -->
+        <div class="grid grid-cols-2 p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5">
+          <button id="pal-tab-sprite" type="button" class="py-1 rounded text-[11px] font-semibold bg-primary text-on-primary">Sprite</button>
+          <button id="pal-tab-basic" type="button" class="py-1 rounded text-[11px] font-semibold text-on-surface-variant hover:text-on-surface">Básica</button>
+        </div>
+
+        <!-- Swatch Grid -->
+        <div id="palette-grid" class="flex-1 overflow-y-auto grid grid-cols-6 auto-rows-max gap-1 pr-0.5"></div>
+      </section>
+    </aside>
+
+    <!-- CENTER STAGE: Pixel Art Canvas & Tool Rail -->
+    <main class="bg-surface flex flex-col min-h-0 min-w-0">
+      <!-- Canvas Header -->
+      <div class="px-4 py-2 border-b border-outline-variant flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-3">
+          <h1 id="lbl-center-title" class="font-headline text-base text-on-surface">Editor Pixel Art</h1>
+          <span id="lbl-canvas-meta" class="font-mono text-[11px] text-on-surface-variant px-2 py-0.5 rounded bg-surface-container-lowest border border-outline-variant">64×64 px • 0 colores • PPU 64</span>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <span class="text-xs font-semibold text-on-surface-variant">Grilla</span>
+            <input id="chk-grid" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <div class="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-md p-0.5">
+            <button id="btn-zoom-out" type="button" class="w-6 h-6 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
+              <span class="material-symbols-outlined text-base">remove</span>
+            </button>
+            <span id="lbl-zoom" class="font-mono text-xs text-on-surface px-1.5">8x</span>
+            <button id="btn-zoom-in" type="button" class="w-6 h-6 rounded flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
+              <span class="material-symbols-outlined text-base">add</span>
+            </button>
+            <button id="btn-zoom-fit" type="button" class="px-2 py-0.5 rounded bg-surface-container-high text-on-surface text-[11px] font-semibold hover:text-primary">Ajustar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tool Rail + Canvas Viewport -->
+      <div class="flex-1 grid grid-cols-[58px_1fr] gap-2 p-2.5 bg-surface-container-lowest min-h-0">
+        <!-- Vertical Tool Rail -->
+        <div class="rounded-lg bg-surface-container-low border border-outline-variant p-1 flex flex-col items-center gap-1 overflow-y-auto">
+          <button data-tool="pan" title="Mover (H)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center bg-primary text-on-primary">
+            <span class="material-symbols-outlined text-base">pan_tool</span>
+            <span class="font-mono text-[10px]">H</span>
+          </button>
+          <button data-tool="select" title="Selección (M)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">select_all</span>
+            <span class="font-mono text-[10px]">M</span>
+          </button>
+          <button data-tool="pencil" title="Lápiz (B)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">edit</span>
+            <span class="font-mono text-[10px]">B</span>
+          </button>
+          <button data-tool="eraser" title="Borrador (E)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">ink_eraser</span>
+            <span class="font-mono text-[10px]">E</span>
+          </button>
+          <button data-tool="eyedropper" title="Gotero (I)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">colorize</span>
+            <span class="font-mono text-[10px]">I</span>
+          </button>
+          <button data-tool="fill" title="Relleno (G)" class="tool-btn w-11 py-1 rounded flex flex-col items-center justify-center text-on-surface-variant hover:bg-surface-container-high">
+            <span class="material-symbols-outlined text-base">format_color_fill</span>
+            <span class="font-mono text-[10px]">G</span>
+          </button>
+
+          <div class="w-8 h-px bg-outline-variant my-1"></div>
+          <span class="text-[10px] font-semibold text-on-surface-variant">Pincel</span>
+          <button data-brush="1" class="brush-btn w-11 py-0.5 rounded bg-primary text-on-primary font-mono text-[11px]">1px</button>
+          <button data-brush="2" class="brush-btn w-11 py-0.5 rounded bg-surface-container text-on-surface-variant font-mono text-[11px]">2px</button>
+          <button data-brush="3" class="brush-btn w-11 py-0.5 rounded bg-surface-container text-on-surface-variant font-mono text-[11px]">3px</button>
+
+          <div class="w-8 h-px bg-outline-variant my-1"></div>
+          <button id="btn-undo" title="Deshacer (Ctrl+Z)" class="w-11 h-7 rounded bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+            <span class="material-symbols-outlined text-base">undo</span>
+          </button>
+          <button id="btn-redo" title="Rehacer (Ctrl+Y)" class="w-11 h-7 rounded bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+            <span class="material-symbols-outlined text-base">redo</span>
+          </button>
+        </div>
+
+        <!-- Interactive HTML5 Canvas Well -->
+        <div id="canvas-well" class="rounded-lg border border-outline-variant pixel-checkerboard relative overflow-hidden">
+          <canvas id="pixel-canvas" class="w-full h-full block"></canvas>
+          <div id="canvas-empty-hint" class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <p class="text-xs text-outline bg-surface-container-lowest/80 px-4 py-2 rounded-md border border-outline-variant">
+              Abre una imagen de IA para procesarla al instante con el motor Rust
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Animation Bar (Sprite Sheet mode only) -->
+      <div id="anim-bar" class="hidden border-t border-outline-variant bg-surface-container-low px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-1.5">
+          <button id="btn-prev-frame" type="button" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">◀</button>
+          <button id="btn-play-pause" type="button" class="px-3 py-1 rounded bg-primary text-on-primary text-xs font-semibold">▶ Reproducir</button>
+          <button id="btn-next-frame" type="button" class="px-2 py-1 rounded bg-surface-container-high text-xs hover:text-primary">▶</button>
+          <span id="lbl-frame-counter" class="font-mono text-xs text-on-surface ml-2">Frame 0 / 0</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="text-xs text-on-surface-variant">FPS:</span>
+          <select id="sel-fps" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-0.5 font-mono text-xs text-on-surface">
+            <option value="4">4</option>
+            <option value="6">6</option>
+            <option value="8" selected>8</option>
+            <option value="12">12</option>
+            <option value="16">16</option>
+            <option value="24">24</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Telemetry Footer -->
+      <footer class="border-t border-outline-variant bg-surface-container-lowest px-3 py-1.5 flex items-center justify-between text-[11px] font-mono shrink-0">
+        <div class="flex items-center gap-3 truncate">
+          <span id="lbl-rust-status" class="text-primary">● Motor Rust listo</span>
+          <span id="lbl-unity-name" class="text-on-surface-variant truncate"></span>
+        </div>
+        <span id="lbl-cursor-pos" class="text-outline shrink-0">Atajos: H M B E I G • X Color • 1/2/3 Pincel</span>
+      </footer>
+    </main>
+
+    <!-- RIGHT DOCK: Inspector & Chat IA -->
+    <aside class="bg-surface-container-low p-3 flex flex-col gap-2.5 min-h-0">
+      <!-- Tab Switcher -->
+      <div class="grid grid-cols-2 p-0.5 rounded-md bg-surface-container-lowest border border-outline-variant gap-0.5 shrink-0">
+        <button id="tab-inspector" type="button" class="inline-flex items-center justify-center gap-1.5 py-1.5 rounded bg-primary text-on-primary text-xs font-semibold">
+          <span class="material-symbols-outlined text-base">tune</span>
+          <span>Inspector</span>
+        </button>
+        <button id="tab-chat-ia" type="button" class="inline-flex items-center justify-center gap-1.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface text-xs font-semibold">
+          <span class="material-symbols-outlined text-base">smart_toy</span>
+          <span>Chat IA</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: INSPECTOR -->
+      <div id="panel-inspector" class="flex-1 overflow-y-auto flex flex-col gap-2.5 pr-0.5 min-h-0">
+        <div class="flex items-center justify-between gap-1">
+          <select id="sel-preset" class="flex-1 rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs text-on-surface">
+            <option value="">Seleccionar preset...</option>
+          </select>
+          <button id="btn-save-preset" type="button" class="px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-xs font-semibold hover:border-primary">Guardar</button>
+          <button id="btn-reset-cfg" type="button" title="Restablecer" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-xs hover:text-primary">↺</button>
+        </div>
+
+        <!-- 1. Lienzo & Resolución -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">LIENZO &amp; RESOLUCIÓN</h3>
+          <div class="grid grid-cols-5 gap-1">
+            <button data-size="16" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">16</button>
+            <button data-size="32" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">32</button>
+            <button data-size="64" class="size-btn py-1 rounded bg-primary text-on-primary font-mono text-[11px] font-bold">64</button>
+            <button data-size="128" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">128</button>
+            <button data-size="custom" class="size-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Custom</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="flex items-center gap-1.5 text-xs text-on-surface-variant">
+              <span>Ancho</span>
+              <input id="inp-width" type="number" min="4" max="512" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-on-surface-variant">
+              <span>Alto</span>
+              <input id="inp-height" type="number" min="4" max="512" value="64" class="w-full rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs text-on-surface">
+            </label>
+          </div>
+        </section>
+
+        <!-- 2. Fondo & Bordes -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">FONDO &amp; BORDES</h3>
+          <label class="flex items-center justify-between text-xs">
+            <span>Remover fondo</span>
+            <input id="chk-remove-bg" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+          <div class="flex flex-col gap-1">
+            <div class="flex justify-between text-xs">
+              <span class="text-on-surface-variant">Tolerancia</span>
+              <span id="val-tolerance" class="font-mono text-primary">30</span>
+            </div>
+            <input id="rng-tolerance" type="range" min="0" max="150" value="30" class="w-full accent-primary">
+          </div>
+          <label class="flex items-center justify-between text-xs">
+            <span>Limpiar halos (Despill)</span>
+            <input id="chk-despill" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+          <label class="flex items-center justify-between text-xs">
+            <span>Huecos internos (chroma)</span>
+            <input id="chk-holes" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-on-surface-variant">Erosión</span>
+            <div class="grid grid-cols-4 gap-1 w-36">
+              <button data-erode="0" class="erode-btn py-0.5 rounded bg-primary text-on-primary font-mono text-[11px]">0</button>
+              <button data-erode="1" class="erode-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">1</button>
+              <button data-erode="2" class="erode-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">2</button>
+              <button data-erode="3" class="erode-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">3</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Pixelado & Color -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">PIXELADO &amp; COLOR</h3>
+          <label class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Muestreo</span>
+            <select id="sel-sampling" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs text-on-surface">
+              <option value="auto_grid" selected>Auto-Grid (Grilla IA)</option>
+              <option value="dominant">Color dominante</option>
+              <option value="block_center">Centro de bloque</option>
+              <option value="nearest">Nearest Neighbor</option>
+            </select>
+          </label>
+          <div class="flex flex-col gap-1">
+            <div class="flex justify-between text-xs">
+              <span class="text-on-surface-variant">Umbral alfa binario</span>
+              <span id="val-alpha" class="font-mono text-primary">110</span>
+            </div>
+            <input id="rng-alpha" type="range" min="1" max="254" value="110" class="w-full accent-primary">
+          </div>
+          <label class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Paleta</span>
+            <select id="sel-palette" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs text-on-surface">
+              <option value="">Automática (N colores)</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Máx. colores</span>
+            <select id="sel-max-colors" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs text-on-surface">
+              <option value="">Sin límite</option>
+              <option value="8">8 colores</option>
+              <option value="16">16 colores</option>
+              <option value="24" selected>24 colores</option>
+              <option value="32">32 colores</option>
+              <option value="64">64 colores</option>
+            </select>
+          </label>
+          <div class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Contorno 1 px (Outline)</span>
+            <div class="grid grid-cols-3 gap-1">
+              <button data-outline="none" class="outline-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Ninguno</button>
+              <button data-outline="black" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Negro</button>
+              <button data-outline="dark_auto" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Oscuro</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Encuadre & Unity -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">ENCUADRE &amp; UNITY 6</h3>
+          <div class="grid grid-cols-2 gap-1">
+            <button data-align="bottom_center" class="align-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Bottom-Center</button>
+            <button data-align="center" class="align-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Center</button>
+          </div>
+          <div class="flex flex-col gap-1">
+            <div class="flex justify-between text-xs">
+              <span class="text-on-surface-variant">Padding</span>
+              <span id="val-padding" class="font-mono text-primary">0 px</span>
+            </div>
+            <input id="rng-padding" type="range" min="0" max="8" value="0" class="w-full accent-primary">
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-on-surface-variant">Unity PPU</span>
+            <div class="grid grid-cols-4 gap-1 w-40">
+              <button data-ppu="16" class="ppu-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">16</button>
+              <button data-ppu="32" class="ppu-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">32</button>
+              <button data-ppu="64" class="ppu-btn py-0.5 rounded bg-primary text-on-primary font-mono text-[11px]">64</button>
+              <button data-ppu="128" class="ppu-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">128</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB 2: CHAT IA -->
+      <div id="panel-chat-ia" class="hidden flex-1 flex flex-col gap-2 min-h-0">
+        <div class="rounded-md bg-surface-container border border-outline-variant px-2.5 py-1.5 flex items-center justify-between">
+          <span id="lbl-ai-status" class="text-[11px] font-semibold text-secondary">○ Sin conectar</span>
+          <button id="btn-toggle-ai-cfg" type="button" class="text-[11px] px-2 py-0.5 rounded bg-surface-container-high hover:text-primary">⚙ Cuenta</button>
+        </div>
+
+        <div id="ai-cfg-card" class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2 text-xs">
+          <select id="sel-ai-provider" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs">
+            <option value="opencode">OpenCode Go</option>
+            <option value="opencode_free">OpenCode Free</option>
+            <option value="gemini">Google Gemini</option>
+          </select>
+          <input id="inp-ai-key" type="password" placeholder="Pega tu API Key aquí..." class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs">
+          <input id="inp-ai-model" type="text" value="glm-5" placeholder="Modelo (ej. glm-5, gemini-2.5-flash)" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 font-mono text-xs">
+          <button id="btn-save-ai" type="button" class="py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:bg-primary-container">Guardar cuenta</button>
+        </div>
+
+        <div id="lbl-selection-scope" class="px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant text-[11px] text-on-surface-variant">
+          Selección: todo el lienzo (usa M para marcar)
+        </div>
+
+        <div id="chat-messages" class="flex-1 overflow-y-auto rounded-md bg-surface-container-lowest border border-outline-variant p-2.5 flex flex-col gap-2 text-xs">
+          <div class="rounded-lg bg-surface-container border border-outline-variant p-2.5 text-on-surface">
+            ¡Hola! Soy tu copiloto en Rust. Marca una zona con <b>M</b> o pídeme guardar/editar píxeles reales sin reimaginar el sprite.
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1">
+          <input id="inp-chat" type="text" placeholder="Ej: ondula 2 px o guarda standing_1..." class="flex-1 rounded-md bg-surface-container-lowest border border-outline-variant px-2.5 py-1.5 text-xs text-on-surface focus:border-primary">
+          <button id="btn-chat-send" type="button" class="w-9 h-8 rounded-md bg-primary text-on-primary flex items-center justify-center hover:bg-primary-container">
+            <span class="material-symbols-outlined text-base">send</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+  </div> <!-- end #view-editor -->
+
+  <script src="app.js"></script>
+</body>
+</html>

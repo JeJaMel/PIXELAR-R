@@ -1,0 +1,105 @@
+//! Configuración base del pipeline de PIXELAR-R (compatible 1:1 con los presets JSON).
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alignment {
+    BottomCenter,
+    Center,
+}
+
+impl Default for Alignment {
+    fn default() -> Self {
+        Self::BottomCenter
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundMode {
+    FloodFill,
+    Rembg,
+}
+
+impl Default for BackgroundMode {
+    fn default() -> Self {
+        Self::FloodFill
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplingMode {
+    Nearest,
+    BlockCenter,
+    Dominant,
+    AutoGrid,
+}
+
+impl Default for SamplingMode {
+    fn default() -> Self {
+        Self::Dominant
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutlineMode {
+    None,
+    Black,
+    DarkAuto,
+}
+
+impl Default for OutlineMode {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PixelarConfig {
+    pub target_width: u32,
+    pub target_height: u32,
+    pub pixels_per_unit: u32,
+    pub alignment: Alignment,
+    pub padding: u32,
+
+    pub remove_background: bool,
+    pub bg_mode: BackgroundMode,
+    pub bg_tolerance: u32,
+    pub despill: bool,
+    pub erode_edges: u32,
+    pub remove_interior_holes: bool,
+
+    pub sampling_mode: SamplingMode,
+    pub alpha_threshold: u8,
+    pub max_colors: Option<usize>,
+    pub palette_path: Option<PathBuf>,
+    pub outline_mode: OutlineMode,
+}
+
+impl Default for PixelarConfig {
+    fn default() -> Self {
+        Self {
+            target_width: 64,
+            target_height: 64,
+            pixels_per_unit: 64,
+            alignment: Alignment::BottomCenter,
+            padding: 0,
+            remove_background: true,
+            bg_mode: BackgroundMode::FloodFill,
+            bg_tolerance: 30,
+            despill: true,
+            erode_edges: 0,
+            remove_interior_holes: false,
+            sampling_mode: SamplingMode::AutoGrid,
+            alpha_threshold: 110,
+            max_colors: Some(24),
+            palette_path: None,
+            outline_mode: OutlineMode::None,
+        }
+    }
+}

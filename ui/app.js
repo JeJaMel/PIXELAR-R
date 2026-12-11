@@ -1,0 +1,1018 @@
+/* PIXELAR-R Frontend Controller — Conectado al motor nativo Rust vía Tauri 2 */
+
+const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
+const dialog = () => window.__TAURI__.dialog;
+
+const ZOOM_LEVELS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32];
+const BASIC_SWATCHES = [
+  '#100e18', '#262b44', '#3a4466', '#5a6988', '#8b9bb4', '#ffffff',
+  '#3e2731', '#733e39', '#be4a2f', '#d77643', '#ead4aa', '#e4a672',
+  '#a22633', '#e43b44', '#f77622', '#feae34', '#fee761', '#ff0044',
+  '#193c3e', '#265c42', '#3e8948', '#63c74d', '#124e89', '#0099db',
+  '#2ce8f5', '#68386c', '#b55088', '#f6757a', '#e8b796', '#c28569',
+];
+
+const state = {
+  view: 'home', // 'home' | 'editor'
+  unityExportDir: localStorage.getItem('pixelar_unity_dir') || '',
+  mode: 'single', // 'single' | 'sheet'
+  hasImage: false,
+  sourcePath: null,
+  sheetSourceKind: null, // 'strip' | 'folder'
+  sheetSourcePath: null,
+  unityFilename: 'spr_sprite_64x64.png',
+
+  // Active pixel buffer in HTML5 canvas editor
+  imgW: 0,
+  imgH: 0,
+  rgba: null, // Uint8ClampedArray
+  undoStack: [],
+  redoStack: [],
+
+  // Sprite sheet frames
+  frames: [], // [{w, h, rgba}]
+  animIdx: 0,
+  animTimer: null,
+
+  // View & Editor tools
+  zoom: 8,
+  offsetX: 0,
+  offsetY: 0,
+  showGrid: false,
+  tool: 'pan',
+  brushSize: 1,
+  primaryColor: '#100e18',
+  secondaryColor: '#ffffff',
+  paletteTab: 'sprite',
+  spritePalette: [],
+  selection: null, // {x0, y0, x1, y1}
+  hoverPx: null,
+
+  // Config synced with Rust PixelarConfig
+  cfg: {
+    target_width: 64,
+    target_height: 64,
+    pixels_per_unit: 64,
+    alignment: 'bottom_center',
+    padding: 0,
+    remove_background: true,
+    bg_mode: 'flood_fill',
+    bg_tolerance: 30,
+    despill: true,
+    erode_edges: 0,
+    remove_interior_holes: false,
+    sampling_mode: 'auto_grid',
+    alpha_threshold: 110,
+    max_colors: 24,
+    palette_path: null,
+    outline_mode: 'none',
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('pixel-canvas');
+const ctx = canvas.getContext('2d');
+const offCanvas = document.createElement('canvas');
+const offCtx = offCanvas.getContext('2d');
+
+// ---------------------------------------------------------------------------
+// Base64 <-> Uint8ClampedArray helpers
+// ---------------------------------------------------------------------------
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8ClampedArray(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function hexToRgba(hex) {
+  const c = hex.replace('#', '');
+  return [
+    parseInt(c.slice(0, 2), 16),
+    parseInt(c.slice(2, 4), 16),
+    parseInt(c.slice(4, 6), 16),
+    255,
+  ];
+}
+
+function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+// ---------------------------------------------------------------------------
+// Canvas Rendering (60 FPS, strict NEAREST / imageSmoothingEnabled = false)
+// ---------------------------------------------------------------------------
+function resizeCanvasToWell() {
+  const well = $('canvas-well');
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.floor(well.clientWidth));
+  const h = Math.max(1, Math.floor(well.clientHeight));
+  canvas.width = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  redraw();
+}
+
+function fitToView() {
+  if (!state.rgba) return;
+  const well = $('canvas-well');
+  const cw = Math.max(200, well.clientWidth);
+  const ch = Math.max(200, well.clientHeight);
+  const ideal = Math.max(1, Math.min(32, Math.floor(Math.min((cw - 32) / state.imgW, (ch - 32) / state.imgH))));
+  state.zoom = ideal;
+  state.offsetX = Math.floor((cw - state.imgW * state.zoom) / 2);
+  state.offsetY = Math.floor((ch - state.imgH * state.zoom) / 2);
+  $('lbl-zoom').textContent = `${state.zoom}x`;
+  redraw();
+}
+
+function redraw() {
+  const well = $('canvas-well');
+  const cw = well.clientWidth;
+  const ch = well.clientHeight;
+  ctx.clearRect(0, 0, cw, ch);
+
+  if (!state.rgba || state.imgW === 0 || state.imgH === 0) return;
+
+  offCanvas.width = state.imgW;
+  offCanvas.height = state.imgH;
+  offCtx.putImageData(new ImageData(state.rgba, state.imgW, state.imgH), 0, 0);
+
+  const z = state.zoom;
+  const dx = Math.round(state.offsetX);
+  const dy = Math.round(state.offsetY);
+  const dw = state.imgW * z;
+  const dh = state.imgH * z;
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(offCanvas, dx, dy, dw, dh);
+
+  // Pixel grid overlay
+  if (state.showGrid && z >= 4) {
+    ctx.strokeStyle = 'rgba(227, 226, 231, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 1; x < state.imgW; x++) {
+      const gx = dx + x * z + 0.5;
+      ctx.moveTo(gx, dy);
+      ctx.lineTo(gx, dy + dh);
+    }
+    for (let y = 1; y < state.imgH; y++) {
+      const gy = dy + y * z + 0.5;
+      ctx.moveTo(dx, gy);
+      ctx.lineTo(dx + dw, gy);
+    }
+    ctx.stroke();
+  }
+
+  // Sprite border
+  ctx.strokeStyle = '#3C4A42';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(dx + 0.5, dy + 0.5, dw, dh);
+
+  // Active Marquee Selection
+  if (state.selection) {
+    const { x0, y0, x1, y1 } = state.selection;
+    ctx.save();
+    ctx.strokeStyle = '#FFB95F';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(dx + x0 * z, dy + y0 * z, (x1 - x0) * z, (y1 - y0) * z);
+    ctx.restore();
+  }
+
+  // Hover brush cursor
+  if (state.hoverPx && state.tool !== 'pan') {
+    const { x, y } = state.hoverPx;
+    const b = (state.tool === 'pencil' || state.tool === 'eraser') ? state.brushSize : 1;
+    const half = Math.floor(b / 2);
+    ctx.strokeStyle = state.tool === 'eraser' ? '#FFB4AB' : '#4EDEA3';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(dx + (x - half) * z + 0.5, dy + (y - half) * z + 0.5, b * z - 1, b * z - 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pixel Editing Operations (with Undo/Redo)
+// ---------------------------------------------------------------------------
+function pushUndo() {
+  if (!state.rgba) return;
+  state.undoStack.push(new Uint8ClampedArray(state.rgba));
+  if (state.undoStack.length > 40) state.undoStack.shift();
+  state.redoStack = [];
+}
+
+function undo() {
+  if (!state.undoStack.length) return;
+  state.redoStack.push(new Uint8ClampedArray(state.rgba));
+  state.rgba = state.undoStack.pop();
+  syncActiveFrameFromCanvas();
+  redraw();
+}
+
+function redo() {
+  if (!state.redoStack.length) return;
+  state.undoStack.push(new Uint8ClampedArray(state.rgba));
+  state.rgba = state.redoStack.pop();
+  syncActiveFrameFromCanvas();
+  redraw();
+}
+
+function paintBrush(cx, cy, rgba) {
+  const half = Math.floor(state.brushSize / 2);
+  let changed = false;
+  for (let dy = -half; dy < -half + state.brushSize; dy++) {
+    for (let dx = -half; dx < -half + state.brushSize; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || x >= state.imgW || y < 0 || y >= state.imgH) continue;
+      const idx = (y * state.imgW + x) * 4;
+      if (
+        state.rgba[idx] !== rgba[0] ||
+        state.rgba[idx + 1] !== rgba[1] ||
+        state.rgba[idx + 2] !== rgba[2] ||
+        state.rgba[idx + 3] !== rgba[3]
+      ) {
+        state.rgba[idx] = rgba[0];
+        state.rgba[idx + 1] = rgba[1];
+        state.rgba[idx + 2] = rgba[2];
+        state.rgba[idx + 3] = rgba[3];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+function paintLine(x0, y0, x1, y1, rgba) {
+  let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+  let sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy, cx = x0, cy = y0, changed = false;
+  while (true) {
+    if (paintBrush(cx, cy, rgba)) changed = true;
+    if (cx === x1 && cy === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) { err -= dy; cx += sx; }
+    if (e2 < dx) { err += dx; cy += sy; }
+  }
+  return changed;
+}
+
+function floodFill(sx, sy, rgba) {
+  const startIdx = (sy * state.imgW + sx) * 4;
+  const t = [state.rgba[startIdx], state.rgba[startIdx + 1], state.rgba[startIdx + 2], state.rgba[startIdx + 3]];
+  if (t[0] === rgba[0] && t[1] === rgba[1] && t[2] === rgba[2] && t[3] === rgba[3]) return false;
+  pushUndo();
+  const visited = new Uint8Array(state.imgW * state.imgH);
+  const q = [[sx, sy]];
+  visited[sy * state.imgW + sx] = 1;
+  while (q.length) {
+    const [x, y] = q.pop();
+    const idx = (y * state.imgW + x) * 4;
+    state.rgba[idx] = rgba[0]; state.rgba[idx + 1] = rgba[1]; state.rgba[idx + 2] = rgba[2]; state.rgba[idx + 3] = rgba[3];
+    for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+      if (nx >= 0 && nx < state.imgW && ny >= 0 && ny < state.imgH) {
+        const p = ny * state.imgW + nx;
+        if (!visited[p]) {
+          const i = p * 4;
+          if (state.rgba[i] === t[0] && state.rgba[i + 1] === t[1] && state.rgba[i + 2] === t[2] && state.rgba[i + 3] === t[3]) {
+            visited[p] = 1;
+            q.push([nx, ny]);
+          }
+        }
+      }
+    }
+  }
+  syncActiveFrameFromCanvas();
+  redraw();
+  return true;
+}
+
+function syncActiveFrameFromCanvas() {
+  if (state.mode === 'sheet' && state.frames.length) {
+    state.frames[state.animIdx].rgba = new Uint8ClampedArray(state.rgba);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Canvas Pointer Events
+// ---------------------------------------------------------------------------
+function canvasToPixel(e) {
+  if (!state.rgba) return null;
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left - state.offsetX) / state.zoom);
+  const y = Math.floor((e.clientY - rect.top - state.offsetY) / state.zoom);
+  if (x >= 0 && x < state.imgW && y >= 0 && y < state.imgH) return { x, y };
+  return null;
+}
+
+let draggingPan = null;
+let drawingStroke = false;
+let erasingStroke = false;
+let lastPt = null;
+let selStart = null;
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+canvas.addEventListener('wheel', (e) => {
+  if (!state.rgba) return;
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const dir = e.deltaY < 0 ? 1 : -1;
+  stepZoom(dir, mx, my);
+}, { passive: false });
+
+function stepZoom(dir, ax, ay) {
+  if (!state.rgba) return;
+  const oldZ = state.zoom;
+  const candidates = dir > 0 ? ZOOM_LEVELS.filter((z) => z > oldZ) : ZOOM_LEVELS.filter((z) => z < oldZ);
+  const newZ = dir > 0 ? (candidates[0] ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]) : (candidates[candidates.length - 1] ?? ZOOM_LEVELS[0]);
+  if (newZ === oldZ) return;
+  const wx = (ax - state.offsetX) / oldZ;
+  const wy = (ay - state.offsetY) / oldZ;
+  state.zoom = newZ;
+  state.offsetX = ax - wx * newZ;
+  state.offsetY = ay - wy * newZ;
+  $('lbl-zoom').textContent = `${newZ}x`;
+  redraw();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!state.rgba) return;
+  canvas.setPointerCapture(e.pointerId);
+  if (e.button === 1 || (e.button === 0 && state.tool === 'pan')) {
+    draggingPan = { sx: e.clientX, sy: e.clientY, ox: state.offsetX, oy: state.offsetY };
+    return;
+  }
+  const pt = canvasToPixel(e);
+  if (!pt) return;
+
+  if (state.tool === 'select') {
+    if (e.button === 2) {
+      state.selection = null;
+      updateSelectionLabel();
+      redraw();
+    } else {
+      selStart = pt;
+      state.selection = { x0: pt.x, y0: pt.y, x1: pt.x + 1, y1: pt.y + 1 };
+      updateSelectionLabel();
+      redraw();
+    }
+    return;
+  }
+
+  if (state.tool === 'eyedropper') {
+    const idx = (pt.y * state.imgW + pt.x) * 4;
+    if (state.rgba[idx + 3] > 0) {
+      setPrimaryColor(rgbToHex(state.rgba[idx], state.rgba[idx + 1], state.rgba[idx + 2]));
+      selectTool('pencil');
+    }
+    return;
+  }
+
+  if (state.tool === 'fill') {
+    floodFill(pt.x, pt.y, hexToRgba(state.primaryColor));
+    return;
+  }
+
+  drawingStroke = true;
+  erasingStroke = e.button === 2 || state.tool === 'eraser';
+  pushUndo();
+  const col = erasingStroke ? [0, 0, 0, 0] : hexToRgba(state.primaryColor);
+  if (paintBrush(pt.x, pt.y, col)) {
+    syncActiveFrameFromCanvas();
+    redraw();
+  }
+  lastPt = pt;
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (draggingPan) {
+    state.offsetX = draggingPan.ox + (e.clientX - draggingPan.sx);
+    state.offsetY = draggingPan.oy + (e.clientY - draggingPan.sy);
+    redraw();
+    return;
+  }
+  const pt = canvasToPixel(e);
+  state.hoverPx = pt;
+  $('lbl-cursor-pos').textContent = pt ? `Cursor: X:${pt.x} Y:${pt.y} • Pincel ${state.brushSize}px` : 'Atajos: H M B E I G • X Color • 1/2/3 Pincel';
+
+  if (selStart && pt) {
+    state.selection = {
+      x0: Math.min(selStart.x, pt.x),
+      y0: Math.min(selStart.y, pt.y),
+      x1: Math.max(selStart.x, pt.x) + 1,
+      y1: Math.max(selStart.y, pt.y) + 1,
+    };
+    updateSelectionLabel();
+  } else if (drawingStroke && pt) {
+    const col = erasingStroke ? [0, 0, 0, 0] : hexToRgba(state.primaryColor);
+    const changed = lastPt ? paintLine(lastPt.x, lastPt.y, pt.x, pt.y, col) : paintBrush(pt.x, pt.y, col);
+    if (changed) syncActiveFrameFromCanvas();
+    lastPt = pt;
+  }
+  redraw();
+});
+
+canvas.addEventListener('pointerup', () => {
+  draggingPan = null;
+  drawingStroke = false;
+  lastPt = null;
+  selStart = null;
+});
+
+// ---------------------------------------------------------------------------
+// Rust Backend Integration
+// ---------------------------------------------------------------------------
+let renderTimer = null;
+function scheduleProcess(delay = 35) {
+  if (state.mode === 'single' && !state.hasImage) return;
+  if (state.mode === 'sheet' && !state.sheetSourcePath) return;
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(runRustProcess, delay);
+}
+
+async function runRustProcess() {
+  try {
+    if (state.mode === 'single') {
+      const res = await invoke('process_current_image', { cfg: state.cfg });
+      const sizeChanged = state.imgW !== res.width || state.imgH !== res.height;
+      state.imgW = res.width;
+      state.imgH = res.height;
+      state.rgba = b64ToBytes(res.rgba_b64);
+      state.undoStack = [];
+      state.redoStack = [];
+      state.spritePalette = res.palette;
+      state.unityFilename = res.unity_filename;
+
+      $('canvas-empty-hint').classList.add('hidden');
+      $('lbl-canvas-meta').textContent = `${res.width}×${res.height} px • ${res.color_count} colores • PPU ${state.cfg.pixels_per_unit}`;
+      $('lbl-rust-status').textContent = `● Motor Rust local (${res.elapsed_ms.toFixed(1)} ms)`;
+      $('lbl-unity-name').textContent = `Unity: ${res.unity_filename}`;
+      setExportEnabled(true);
+      renderSwatches();
+      if (sizeChanged) fitToView(); else redraw();
+    } else {
+      const cmd = state.sheetSourceKind === 'strip' ? 'process_strip_file' : 'process_frames_folder';
+      const arg = state.sheetSourceKind === 'strip' ? { path: state.sheetSourcePath, cfg: state.cfg } : { folder: state.sheetSourcePath, cfg: state.cfg };
+      const res = await invoke(cmd, arg);
+      state.frames = res.frames.map((f) => ({ w: f.width, h: f.height, rgba: b64ToBytes(f.rgba_b64) }));
+      state.animIdx = 0;
+      state.spritePalette = res.palette;
+      state.unityFilename = res.unity_filename;
+      loadAnimFrame(0, true);
+      $('canvas-empty-hint').classList.add('hidden');
+      $('lbl-canvas-meta').textContent = `${state.frames.length} frames • ${res.sheet_width}×${res.sheet_height} px • PPU ${state.cfg.pixels_per_unit}`;
+      $('lbl-rust-status').textContent = `● Motor Rust local (${res.elapsed_ms.toFixed(1)} ms)`;
+      $('lbl-unity-name').textContent = `Unity: ${res.unity_filename}`;
+      setExportEnabled(true);
+      renderSwatches();
+      startAnimation();
+    }
+  } catch (err) {
+    $('lbl-rust-status').textContent = `⚠ ${err}`;
+  }
+}
+
+function loadAnimFrame(idx, fit = false) {
+  if (!state.frames.length) return;
+  state.animIdx = ((idx % state.frames.length) + state.frames.length) % state.frames.length;
+  const f = state.frames[state.animIdx];
+  state.imgW = f.w;
+  state.imgH = f.h;
+  state.rgba = new Uint8ClampedArray(f.rgba);
+  $('lbl-frame-counter').textContent = `Frame ${state.animIdx + 1} / ${state.frames.length}`;
+  if (fit) fitToView(); else redraw();
+}
+
+function startAnimation() {
+  stopAnimation();
+  if (state.frames.length < 2) return;
+  const fps = parseInt($('sel-fps').value, 10) || 8;
+  $('btn-play-pause').textContent = '⏸ Pausar';
+  state.animTimer = setInterval(() => loadAnimFrame(state.animIdx + 1, false), Math.round(1000 / fps));
+}
+
+function stopAnimation() {
+  if (state.animTimer) clearInterval(state.animTimer);
+  state.animTimer = null;
+  $('btn-play-pause').textContent = '▶ Reproducir';
+}
+
+function buildExportRgbaPayload() {
+  if (state.mode === 'single') {
+    return { width: state.imgW, height: state.imgH, rgba_b64: bytesToB64(state.rgba) };
+  }
+  const fw = state.frames[0].w, fh = state.frames[0].h;
+  const sw = fw * state.frames.length;
+  const out = new Uint8ClampedArray(sw * fh * 4);
+  state.frames.forEach((f, i) => {
+    for (let y = 0; y < fh; y++) {
+      const srcRow = y * fw * 4;
+      const dstRow = (y * sw + i * fw) * 4;
+      out.set(f.rgba.subarray(srcRow, srcRow + fw * 4), dstRow);
+    }
+  });
+  return { width: sw, height: fh, rgba_b64: bytesToB64(out) };
+}
+
+// ---------------------------------------------------------------------------
+// UI Wiring
+// ---------------------------------------------------------------------------
+function setExportEnabled(on) {
+  $('btn-export-output').disabled = !on;
+  $('btn-export-unity').disabled = !on;
+  $('btn-save-as').disabled = !on;
+}
+
+function setPrimaryColor(hex) {
+  state.primaryColor = hex.toLowerCase();
+  $('primary-color-dot').style.background = state.primaryColor;
+  $('primary-color-hex').textContent = state.primaryColor.toUpperCase();
+  $('input-color-picker').value = state.primaryColor;
+  renderSwatches();
+}
+
+function renderSwatches() {
+  const grid = $('palette-grid');
+  grid.innerHTML = '';
+  const list = state.paletteTab === 'sprite' && state.spritePalette.length ? state.spritePalette : BASIC_SWATCHES;
+  $('lbl-swatch-count').textContent = `${list.length} colores`;
+  list.forEach((hex) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = hex.toUpperCase();
+    const sel = hex.toLowerCase() === state.primaryColor;
+    btn.className = `h-6 rounded-sm border ${sel ? 'border-primary ring-1 ring-primary' : 'border-outline-variant'}`;
+    btn.style.background = hex;
+    btn.onclick = () => {
+      setPrimaryColor(hex);
+      if (state.tool === 'pan' || state.tool === 'eyedropper') selectTool('pencil');
+    };
+    btn.oncontextmenu = (e) => {
+      e.preventDefault();
+      state.secondaryColor = hex.toLowerCase();
+      $('secondary-color-dot').style.background = state.secondaryColor;
+    };
+    grid.appendChild(btn);
+  });
+}
+
+function selectTool(tool) {
+  state.tool = tool;
+  if (tool !== 'pan') stopAnimation();
+  document.querySelectorAll('.tool-btn').forEach((b) => {
+    const active = b.dataset.tool === tool;
+    b.className = `tool-btn w-11 py-1 rounded flex flex-col items-center justify-center ${active ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:bg-surface-container-high'}`;
+  });
+  redraw();
+}
+
+function selectBrush(size) {
+  state.brushSize = size;
+  document.querySelectorAll('.brush-btn').forEach((b) => {
+    const active = Number(b.dataset.brush) === size;
+    b.className = `brush-btn w-11 py-0.5 rounded font-mono text-[11px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container text-on-surface-variant'}`;
+  });
+  redraw();
+}
+
+function updateSelectionLabel() {
+  $('lbl-selection-scope').textContent = state.selection
+    ? `Selección: (${state.selection.x0},${state.selection.y0}) → (${state.selection.x1},${state.selection.y1})`
+    : 'Selección: todo el lienzo (usa M para marcar)';
+}
+
+function syncUiFromConfig() {
+  $('inp-width').value = state.cfg.target_width;
+  $('inp-height').value = state.cfg.target_height;
+  $('chk-remove-bg').checked = state.cfg.remove_background;
+  $('rng-tolerance').value = state.cfg.bg_tolerance;
+  $('val-tolerance').textContent = state.cfg.bg_tolerance;
+  $('chk-despill').checked = state.cfg.despill;
+  $('chk-holes').checked = state.cfg.remove_interior_holes;
+  $('sel-sampling').value = state.cfg.sampling_mode;
+  $('rng-alpha').value = state.cfg.alpha_threshold;
+  $('val-alpha').textContent = state.cfg.alpha_threshold;
+  $('sel-max-colors').value = state.cfg.max_colors ?? '';
+  $('rng-padding').value = state.cfg.padding;
+  $('val-padding').textContent = `${state.cfg.padding} px`;
+
+  document.querySelectorAll('.size-btn').forEach((b) => {
+    const match = Number(b.dataset.size) === state.cfg.target_width && state.cfg.target_width === state.cfg.target_height;
+    const isCustom = b.dataset.size === 'custom' && ![16, 32, 64, 128].includes(state.cfg.target_width);
+    b.className = `size-btn py-1 rounded font-mono text-[11px] ${(match || isCustom) ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.erode-btn').forEach((b) => {
+    const active = Number(b.dataset.erode) === state.cfg.erode_edges;
+    b.className = `erode-btn py-0.5 rounded font-mono text-[11px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.outline-btn').forEach((b) => {
+    const active = b.dataset.outline === state.cfg.outline_mode;
+    b.className = `outline-btn py-1 rounded text-[11px] ${active ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.align-btn').forEach((b) => {
+    const active = b.dataset.align === state.cfg.alignment;
+    b.className = `align-btn py-1 rounded text-[11px] ${active ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+  document.querySelectorAll('.ppu-btn').forEach((b) => {
+    const active = Number(b.dataset.ppu) === state.cfg.pixels_per_unit;
+    b.className = `ppu-btn py-0.5 rounded font-mono text-[11px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+  });
+}
+
+// Button & control listeners
+async function openImageByPath(path) {
+  const info = await invoke('open_image_file', { path });
+  state.hasImage = true;
+  state.sourcePath = info.path;
+  $('lbl-file-info').textContent = `${info.filename} (${info.width}×${info.height} px)`;
+  $('lbl-orig-dims').textContent = `${info.width}×${info.height}`;
+  $('img-original').src = `data:image/png;base64,${info.preview_png_b64}`;
+  $('img-original').classList.remove('hidden');
+  $('lbl-orig-empty').classList.add('hidden');
+  recordRecentFile(info.path, info.filename, `${info.width}×${info.height}`, `data:image/png;base64,${info.preview_png_b64}`);
+  showView('editor');
+  scheduleProcess(5);
+}
+
+async function promptOpenImage() {
+  const path = await dialog().open({ multiple: false, filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+  if (!path) return;
+  await openImageByPath(path);
+}
+
+function createBlankCanvas(w = state.cfg.target_width, h = state.cfg.target_height) {
+  state.mode = 'single';
+  state.hasImage = false;
+  state.sourcePath = null;
+  state.imgW = w;
+  state.imgH = h;
+  state.rgba = new Uint8ClampedArray(w * h * 4);
+  state.undoStack = [];
+  state.redoStack = [];
+  state.unityFilename = `spr_nuevo_${w}x${h}.png`;
+  $('canvas-empty-hint').classList.add('hidden');
+  $('lbl-file-info').textContent = `Lienzo vacío (${w}×${h} px)`;
+  $('lbl-canvas-meta').textContent = `${w}×${h} px • 0 colores • PPU ${state.cfg.pixels_per_unit}`;
+  $('lbl-unity-name').textContent = `Unity: ${state.unityFilename}`;
+  $('lbl-rust-status').textContent = '● Lienzo nuevo listo para dibujar';
+  setExportEnabled(true);
+  showView('editor');
+  selectTool('pencil');
+  fitToView();
+}
+
+function showView(viewName) {
+  state.view = viewName;
+  if (viewName === 'home') {
+    stopAnimation();
+    $('view-home').classList.remove('hidden');
+    $('view-editor').classList.add('hidden');
+    refreshHomeInfo();
+  } else {
+    $('view-home').classList.add('hidden');
+    $('view-editor').classList.remove('hidden');
+    requestAnimationFrame(() => {
+      resizeCanvasToWell();
+      if (state.rgba) fitToView();
+    });
+  }
+}
+
+function recordRecentFile(path, filename, dims, thumbUrl) {
+  let recents = [];
+  try { recents = JSON.parse(localStorage.getItem('pixelar_recents') || '[]'); } catch (_) {}
+  recents = recents.filter((r) => r.path !== path);
+  recents.unshift({ path, filename, dims, thumbUrl });
+  localStorage.setItem('pixelar_recents', JSON.stringify(recents.slice(0, 8)));
+}
+
+async function refreshHomeInfo() {
+  if (state.unityExportDir) {
+    $('home-unity-path').textContent = state.unityExportDir;
+  }
+  let serverRecents = [];
+  try {
+    const ws = await invoke('get_workspace_info');
+    $('home-output-path').textContent = ws.output_dir;
+    serverRecents = ws.recent_outputs.map((r) => ({
+      path: r.path,
+      filename: r.filename,
+      dims: `${r.width}×${r.height} px`,
+      thumbUrl: `data:image/png;base64,${r.thumb_png_b64}`,
+    }));
+  } catch (_) {}
+
+  let localRecents = [];
+  try { localRecents = JSON.parse(localStorage.getItem('pixelar_recents') || '[]'); } catch (_) {}
+
+  // Combinar recientes locales + exportados en output/ sin duplicar
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...localRecents, ...serverRecents]) {
+    if (!item?.path || seen.has(item.path)) continue;
+    seen.add(item.path);
+    merged.push(item);
+  }
+
+  $('home-recent-count').textContent = `${merged.length} archivos`;
+  const listEl = $('home-recent-list');
+  if (!merged.length) {
+    listEl.innerHTML = '<div class="px-4 py-6 text-center text-xs text-outline">Aún no hay archivos recientes. Abre una imagen o exporta tu primer sprite.</div>';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  merged.slice(0, 6).forEach((item) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'w-full px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-surface-container-high transition-colors text-left';
+    row.innerHTML = `
+      <div class="flex items-center gap-3 min-w-0">
+        <img src="${item.thumbUrl}" class="w-9 h-9 rounded-sm border border-outline-variant object-contain bg-surface-container-lowest pixelated shrink-0" alt="">
+        <div class="flex flex-col min-w-0">
+          <span class="font-mono text-xs text-on-surface truncate">${item.filename}</span>
+          <span class="font-mono text-[10px] text-outline truncate">${item.path}</span>
+        </div>
+      </div>
+      <span class="font-mono text-[11px] text-primary shrink-0">${item.dims}</span>
+    `;
+    row.onclick = () => openImageByPath(item.path);
+    listEl.appendChild(row);
+  });
+}
+
+$('btn-go-home').onclick = () => showView('home');
+$('home-btn-go-editor').onclick = () => showView('editor');
+$('home-open-image').onclick = promptOpenImage;
+$('home-browse-btn').onclick = promptOpenImage;
+$('home-new-canvas').onclick = () => createBlankCanvas(state.cfg.target_width, state.cfg.target_height);
+$('home-batch').onclick = () => $('btn-batch').click();
+$('home-import-sheet').onclick = async () => {
+  showView('editor');
+  $('mode-sheet-btn').click();
+  $('btn-open-strip').click();
+};
+$('home-config-ai').onclick = () => {
+  showView('editor');
+  $('tab-chat-ia').click();
+};
+$('home-pick-unity').onclick = async () => {
+  const dir = await dialog().open({ directory: true, title: 'Elegir carpeta Assets/Sprites/PixelArt/ de tu proyecto Unity 6' });
+  if (!dir) return;
+  state.unityExportDir = dir;
+  localStorage.setItem('pixelar_unity_dir', dir);
+  $('home-unity-path').textContent = dir;
+};
+
+document.querySelectorAll('.home-preset-card').forEach((card) => {
+  card.onclick = async () => {
+    const presetName = card.dataset.homePreset;
+    const sz = Number(card.dataset.homeSize) || 64;
+    try {
+      state.cfg = await invoke('load_preset_file', { name: presetName });
+    } catch (_) {
+      state.cfg.target_width = sz;
+      state.cfg.target_height = sz;
+    }
+    syncUiFromConfig();
+    if ($('sel-preset')) $('sel-preset').value = presetName;
+    await promptOpenImage();
+  };
+});
+
+$('btn-open-image').onclick = promptOpenImage;
+
+$('btn-open-strip').onclick = async () => {
+  const path = await dialog().open({ multiple: false, filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+  if (!path) return;
+  state.sheetSourceKind = 'strip';
+  state.sheetSourcePath = path;
+  $('lbl-file-info').textContent = `Tira: ${path.split(/[\\/]/).pop()}`;
+  scheduleProcess(5);
+};
+
+$('btn-open-folder').onclick = async () => {
+  const folder = await dialog().open({ directory: true });
+  if (!folder) return;
+  state.sheetSourceKind = 'folder';
+  state.sheetSourcePath = folder;
+  $('lbl-file-info').textContent = `Carpeta: ${folder.split(/[\\/]/).pop()}`;
+  scheduleProcess(5);
+};
+
+$('mode-single-btn').onclick = () => {
+  state.mode = 'single';
+  stopAnimation();
+  $('mode-single-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
+  $('mode-sheet-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+  $('btn-open-image').classList.remove('hidden');
+  $('btn-open-strip').classList.add('hidden');
+  $('btn-open-folder').classList.add('hidden');
+  $('anim-bar').classList.add('hidden');
+  $('lbl-center-title').textContent = 'Editor Pixel Art';
+};
+
+$('mode-sheet-btn').onclick = () => {
+  state.mode = 'sheet';
+  $('mode-sheet-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold bg-primary text-on-primary transition-colors';
+  $('mode-single-btn').className = 'px-2.5 py-1 rounded text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+  $('btn-open-image').classList.add('hidden');
+  $('btn-open-strip').classList.remove('hidden');
+  $('btn-open-folder').classList.remove('hidden');
+  $('anim-bar').classList.remove('hidden');
+  $('lbl-center-title').textContent = 'Editor Animado';
+};
+
+$('btn-export-output').onclick = async () => {
+  const payload = buildExportRgbaPayload();
+  const saved = await invoke('export_to_default_output', { ...payload, filename: state.unityFilename });
+  $('lbl-rust-status').textContent = `✓ Exportado: ${saved}`;
+};
+
+$('btn-export-unity').onclick = async () => {
+  let dir = state.unityExportDir;
+  if (!dir) {
+    dir = await dialog().open({ directory: true, title: 'Carpeta Assets/Sprites/PixelArt/ de Unity 6' });
+    if (!dir) return;
+    state.unityExportDir = dir;
+    localStorage.setItem('pixelar_unity_dir', dir);
+  }
+  const payload = buildExportRgbaPayload();
+  const saved = await invoke('export_rgba_png', { ...payload, outputPath: `${dir}/${state.unityFilename}` });
+  $('lbl-rust-status').textContent = `✓ Exportado a Unity: ${saved}`;
+};
+
+$('btn-save-as').onclick = async () => {
+  const out = await dialog().save({ defaultPath: state.unityFilename, filters: [{ name: 'PNG', extensions: ['png'] }] });
+  if (!out) return;
+  const payload = buildExportRgbaPayload();
+  const saved = await invoke('export_rgba_png', { ...payload, outputPath: out });
+  $('lbl-rust-status').textContent = `✓ Guardado: ${saved}`;
+};
+
+$('btn-batch').onclick = async () => {
+  const inDir = await dialog().open({ directory: true, title: '1/2 — Carpeta de entrada (Batch)' });
+  if (!inDir) return;
+  const outDir = await dialog().open({ directory: true, title: '2/2 — Carpeta de salida (Batch)' });
+  if (!outDir) return;
+  $('lbl-rust-status').textContent = '● Procesando lote en paralelo (rayon)...';
+  const rep = await invoke('run_batch_job', { inputDir: inDir, outputDir: outDir, cfg: state.cfg });
+  $('lbl-rust-status').textContent = `✓ Lote: ${rep.succeeded}/${rep.total} en ${rep.elapsed_ms.toFixed(0)} ms`;
+  alert(`Lote completado en ${rep.elapsed_ms.toFixed(0)} ms\nExportados: ${rep.succeeded}/${rep.total}\n\n${rep.lines.join('\n')}`);
+};
+
+// Inspector controls
+document.querySelectorAll('.size-btn').forEach((b) => {
+  b.onclick = () => {
+    const v = Number(b.dataset.size);
+    if (!Number.isNaN(v)) {
+      state.cfg.target_width = v;
+      state.cfg.target_height = v;
+      syncUiFromConfig();
+      scheduleProcess();
+    }
+  };
+});
+$('inp-width').onchange = () => { state.cfg.target_width = Math.max(4, Math.min(512, Number($('inp-width').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
+$('inp-height').onchange = () => { state.cfg.target_height = Math.max(4, Math.min(512, Number($('inp-height').value) || 64)); syncUiFromConfig(); scheduleProcess(); };
+$('chk-remove-bg').onchange = () => { state.cfg.remove_background = $('chk-remove-bg').checked; scheduleProcess(); };
+$('rng-tolerance').oninput = () => { state.cfg.bg_tolerance = Number($('rng-tolerance').value); $('val-tolerance').textContent = state.cfg.bg_tolerance; scheduleProcess(); };
+$('chk-despill').onchange = () => { state.cfg.despill = $('chk-despill').checked; scheduleProcess(); };
+$('chk-holes').onchange = () => { state.cfg.remove_interior_holes = $('chk-holes').checked; scheduleProcess(); };
+document.querySelectorAll('.erode-btn').forEach((b) => { b.onclick = () => { state.cfg.erode_edges = Number(b.dataset.erode); syncUiFromConfig(); scheduleProcess(); }; });
+$('sel-sampling').onchange = () => { state.cfg.sampling_mode = $('sel-sampling').value; scheduleProcess(); };
+$('rng-alpha').oninput = () => { state.cfg.alpha_threshold = Number($('rng-alpha').value); $('val-alpha').textContent = state.cfg.alpha_threshold; scheduleProcess(); };
+$('sel-palette').onchange = () => { state.cfg.palette_path = $('sel-palette').value || null; scheduleProcess(); };
+$('sel-max-colors').onchange = () => { state.cfg.max_colors = $('sel-max-colors').value ? Number($('sel-max-colors').value) : null; scheduleProcess(); };
+document.querySelectorAll('.outline-btn').forEach((b) => { b.onclick = () => { state.cfg.outline_mode = b.dataset.outline; syncUiFromConfig(); scheduleProcess(); }; });
+document.querySelectorAll('.align-btn').forEach((b) => { b.onclick = () => { state.cfg.alignment = b.dataset.align; syncUiFromConfig(); scheduleProcess(); }; });
+$('rng-padding').oninput = () => { state.cfg.padding = Number($('rng-padding').value); $('val-padding').textContent = `${state.cfg.padding} px`; scheduleProcess(); };
+document.querySelectorAll('.ppu-btn').forEach((b) => { b.onclick = () => { state.cfg.pixels_per_unit = Number(b.dataset.ppu); syncUiFromConfig(); }; });
+
+// Tools & Palette & Tabs
+document.querySelectorAll('.tool-btn').forEach((b) => { b.onclick = () => selectTool(b.dataset.tool); });
+document.querySelectorAll('.brush-btn').forEach((b) => { b.onclick = () => selectBrush(Number(b.dataset.brush)); });
+$('btn-undo').onclick = undo;
+$('btn-redo').onclick = redo;
+$('btn-zoom-in').onclick = () => stepZoom(1, $('canvas-well').clientWidth / 2, $('canvas-well').clientHeight / 2);
+$('btn-zoom-out').onclick = () => stepZoom(-1, $('canvas-well').clientWidth / 2, $('canvas-well').clientHeight / 2);
+$('btn-zoom-fit').onclick = fitToView;
+$('chk-grid').onchange = () => { state.showGrid = $('chk-grid').checked; redraw(); };
+$('btn-primary-swatch').onclick = () => $('input-color-picker').click();
+$('input-color-picker').oninput = (e) => setPrimaryColor(e.target.value);
+$('btn-swap-colors').onclick = () => {
+  const prev = state.primaryColor;
+  setPrimaryColor(state.secondaryColor);
+  state.secondaryColor = prev;
+  $('secondary-color-dot').style.background = state.secondaryColor;
+};
+$('pal-tab-sprite').onclick = () => {
+  state.paletteTab = 'sprite';
+  $('pal-tab-sprite').className = 'py-1 rounded text-[11px] font-semibold bg-primary text-on-primary';
+  $('pal-tab-basic').className = 'py-1 rounded text-[11px] font-semibold text-on-surface-variant hover:text-on-surface';
+  renderSwatches();
+};
+$('pal-tab-basic').onclick = () => {
+  state.paletteTab = 'basic';
+  $('pal-tab-basic').className = 'py-1 rounded text-[11px] font-semibold bg-primary text-on-primary';
+  $('pal-tab-sprite').className = 'py-1 rounded text-[11px] font-semibold text-on-surface-variant hover:text-on-surface';
+  renderSwatches();
+};
+$('btn-toggle-ref').onclick = () => {
+  const hidden = $('orig-preview-box').classList.toggle('hidden');
+  $('btn-toggle-ref').textContent = hidden ? '▼' : '▲';
+};
+$('tab-inspector').onclick = () => {
+  $('panel-inspector').classList.remove('hidden');
+  $('panel-chat-ia').classList.add('hidden');
+  $('tab-inspector').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded bg-primary text-on-primary text-xs font-semibold';
+  $('tab-chat-ia').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface text-xs font-semibold';
+};
+$('tab-chat-ia').onclick = () => {
+  $('panel-chat-ia').classList.remove('hidden');
+  $('panel-inspector').classList.add('hidden');
+  $('tab-chat-ia').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded bg-primary text-on-primary text-xs font-semibold';
+  $('tab-inspector').className = 'inline-flex items-center justify-center gap-1.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface text-xs font-semibold';
+};
+$('btn-prev-frame').onclick = () => { stopAnimation(); loadAnimFrame(state.animIdx - 1); };
+$('btn-next-frame').onclick = () => { stopAnimation(); loadAnimFrame(state.animIdx + 1); };
+$('btn-play-pause').onclick = () => { state.animTimer ? stopAnimation() : startAnimation(); };
+$('sel-fps').onchange = () => { if (state.animTimer) startAnimation(); };
+
+// Presets
+$('sel-preset').onchange = async () => {
+  const name = $('sel-preset').value;
+  if (!name) return;
+  state.cfg = await invoke('load_preset_file', { name });
+  syncUiFromConfig();
+  scheduleProcess(5);
+};
+$('btn-save-preset').onclick = async () => {
+  const name = prompt('Nombre del preset (sin .json):', `preset_${state.cfg.target_width}px`);
+  if (!name) return;
+  await invoke('save_preset_file', { name, cfg: state.cfg });
+  await loadPresetsAndPalettes();
+  $('sel-preset').value = name;
+};
+$('btn-reset-cfg').onclick = () => {
+  state.cfg = {
+    target_width: 64, target_height: 64, pixels_per_unit: 64, alignment: 'bottom_center',
+    padding: 0, remove_background: true, bg_mode: 'flood_fill', bg_tolerance: 30,
+    despill: true, erode_edges: 0, remove_interior_holes: false, sampling_mode: 'auto_grid',
+    alpha_threshold: 110, max_colors: 24, palette_path: null, outline_mode: 'none',
+  };
+  syncUiFromConfig();
+  scheduleProcess(5);
+};
+
+// Keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); promptOpenImage(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); createBlankCanvas(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); $('btn-batch').click(); return; }
+  if (state.view !== 'editor') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  const k = e.key.toLowerCase();
+  if (k === 'h') selectTool('pan');
+  else if (k === 'm') selectTool('select');
+  else if (k === 'b') selectTool('pencil');
+  else if (k === 'e') selectTool('eraser');
+  else if (k === 'i') selectTool('eyedropper');
+  else if (k === 'g') selectTool('fill');
+  else if (k === 'x') $('btn-swap-colors').click();
+  else if (k === 'escape') { state.selection = null; updateSelectionLabel(); redraw(); }
+  else if (['1', '2', '3'].includes(k)) selectBrush(Number(k));
+});
+
+async function loadPresetsAndPalettes() {
+  try {
+    const presets = await invoke('list_presets');
+    $('sel-preset').innerHTML = '<option value="">Seleccionar preset...</option>' +
+      presets.map((p) => `<option value="${p}">${p}</option>`).join('');
+    const palettes = await invoke('list_palettes');
+    $('sel-palette').innerHTML = '<option value="">Automática (N colores)</option>' +
+      palettes.map((p) => `<option value="${p}">${p}</option>`).join('');
+  } catch (_) {}
+}
+
+window.addEventListener('resize', resizeCanvasToWell);
+window.addEventListener('DOMContentLoaded', () => {
+  syncUiFromConfig();
+  renderSwatches();
+  loadPresetsAndPalettes();
+  showView('home');
+});

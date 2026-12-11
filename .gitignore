@@ -1,0 +1,32 @@
+# Rust / Cargo
+/target/
+src-tauri/target/
+**/*.rs.bk
+*.pdb
+
+# Tauri generated schemas & bundle artifacts
+src-tauri/gen/schemas/
+src-tauri/WixTools/
+
+# Runtime exports & local outputs
+/output/
+
+# Frontend / Node (if used)
+/dist/
+/node_modules/
+
+# Local secrets & AI config
+.pixelar_ai.json
+.env
+.env.*
+
+# Logs, temp & editor files
+*.tmp
+*.log
+.vscode/
+.idea/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

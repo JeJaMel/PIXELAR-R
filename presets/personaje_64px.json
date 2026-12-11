@@ -1,0 +1,22 @@
+{
+  "name": "Personaje 64px (Base Unity)",
+  "description": "Configuración base recomendada para personajes 64x64 con PPU=64, Auto-Grid y contorno oscuro.",
+  "config": {
+    "target_width": 64,
+    "target_height": 64,
+    "pixels_per_unit": 64,
+    "alignment": "bottom_center",
+    "padding": 0,
+    "remove_background": true,
+    "bg_mode": "flood_fill",
+    "bg_tolerance": 30,
+    "despill": true,
+    "erode_edges": 0,
+    "remove_interior_holes": false,
+    "sampling_mode": "auto_grid",
+    "alpha_threshold": 110,
+    "max_colors": 24,
+    "palette_path": null,
+    "outline_mode": "black"
+  }
+}
