@@ -2,8 +2,12 @@
 
 pub mod background;
 pub mod batch;
+pub mod color;
 pub mod config;
 pub mod editor;
+pub mod godot;
+pub mod lighting;
+pub mod palette_swap;
 pub mod parallax;
 pub mod pipeline;
 pub mod pixelize;

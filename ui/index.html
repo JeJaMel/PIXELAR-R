@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PIXELAR-R — AI to Unity 2D Pixel Art Studio</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="stylesheet" href="assets/fonts.css">
   <link rel="stylesheet" href="assets/tailwind.css">
   <style>
@@ -36,7 +37,7 @@
     <!-- Home Top Bar -->
     <header class="border-b border-outline-variant bg-surface-container-lowest px-4 py-2 flex items-center justify-between shrink-0">
       <div class="flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-primary">grid_on</span>
+        <img src="assets/icon.png" alt="PIXELAR-R" width="20" height="20" class="rounded shrink-0">
         <span class="font-headline text-sm tracking-wide text-on-surface">PIXELAR<span class="text-primary">-R</span> — AI to Unity 2D Pixel Art Studio</span>
         <span class="font-mono text-[11px] text-outline">[Inicio]</span>
       </div>
@@ -217,7 +218,7 @@
       </button>
 
       <div class="flex items-center gap-1.5 pr-2 border-r border-outline-variant">
-        <span class="material-symbols-outlined text-primary">grid_on</span>
+        <img src="assets/icon.png" alt="PIXELAR-R" width="18" height="18" class="rounded shrink-0">
         <span class="font-headline text-sm tracking-wide text-on-surface">PIXELAR<span class="text-primary">-R</span></span>
       </div>
 
@@ -264,6 +265,10 @@
       <button id="btn-export-unity" disabled type="button" title="Exportar directo a carpeta de Unity 6" class="disabled:opacity-40 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
         <span class="material-symbols-outlined text-primary text-base">upload_file</span>
         <span>Unity</span>
+      </button>
+      <button id="btn-export-godot" disabled type="button" title="Exportar directo a proyecto Godot 4 (.png.import + SpriteFrames .tres)" class="disabled:opacity-40 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-secondary transition-colors">
+        <span class="material-symbols-outlined text-secondary text-base">upload_file</span>
+        <span>Godot 4</span>
       </button>
       <button id="btn-export-output" disabled type="button" title="Exportar a carpeta local output/" class="disabled:opacity-40 inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high text-on-surface border border-outline-variant text-xs font-semibold hover:border-primary transition-colors">
         <span class="material-symbols-outlined text-primary text-base">output</span>
@@ -331,6 +336,29 @@
         <!-- Swatch Grid -->
         <div id="palette-grid" class="flex-1 overflow-y-auto grid grid-cols-6 auto-rows-max gap-1 pr-0.5"></div>
       </section>
+
+      <!-- Layers Card (v2 Multi-Layer Editor) -->
+      <section id="sec-layers" class="p-3 flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <h2 class="text-xs font-semibold text-on-surface">Capas</h2>
+            <span id="lbl-layer-count" class="font-mono text-[10px] text-primary">1</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <button id="btn-layer-add" type="button" title="Nueva capa transparente encima" class="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold hover:border-primary">+</button>
+            <button id="btn-layer-up" type="button" title="Subir capa" class="px-1 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] text-on-surface-variant hover:text-primary">↑</button>
+            <button id="btn-layer-down" type="button" title="Bajar capa" class="px-1 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] text-on-surface-variant hover:text-primary">↓</button>
+            <button id="btn-layer-merge" type="button" title="Combinar con la capa inferior" class="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] text-on-surface-variant hover:text-primary">⤓</button>
+            <button id="btn-layer-del" type="button" title="Eliminar capa activa" class="px-1 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] text-error hover:border-primary">✕</button>
+          </div>
+        </div>
+        <div id="layers-list" class="flex flex-col gap-1 overflow-y-auto" style="max-height:112px"></div>
+        <div class="flex items-center gap-2 text-[10px]">
+          <span class="text-on-surface-variant shrink-0">Opacidad</span>
+          <input id="rng-layer-opacity" type="range" min="0" max="100" value="100" class="w-full accent-primary">
+          <span id="val-layer-opacity" class="font-mono text-primary shrink-0">100%</span>
+        </div>
+      </section>
     </aside>
 
     <!-- CENTER STAGE: Pixel Art Canvas & Tool Rail -->
@@ -343,6 +371,10 @@
         </div>
 
         <div class="flex items-center gap-3">
+          <button id="btn-toggle-readability" type="button" title="Vista In-Game Readability (1x/2x/3x sobre fondos de juego + silueta)" class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-on-surface transition-colors">
+            Vista Juego
+          </button>
+
           <label class="flex items-center gap-2 cursor-pointer">
             <span class="text-xs font-semibold text-on-surface-variant">Grilla</span>
             <input id="chk-grid" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
@@ -401,6 +433,12 @@
           <button data-brush="3" class="brush-btn w-11 py-0.5 rounded bg-surface-container text-on-surface-variant font-mono text-[11px]">3px</button>
 
           <div class="w-8 h-px bg-outline-variant my-1"></div>
+          <span class="text-[10px] font-semibold text-on-surface-variant">Trazo</span>
+          <button id="btn-pixel-perfect" type="button" title="Pincel Pixel-Perfect (P): elimina esquinas dobles (L-jaggies) al dibujar en 1px" class="w-11 py-0.5 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">PP</button>
+          <button id="btn-mirror-x" type="button" title="Simetría horizontal en vivo (Mirror X)" class="w-11 py-0.5 rounded bg-surface-container text-on-surface-variant font-mono text-[10px]">↔ X</button>
+          <button id="btn-mirror-y" type="button" title="Simetría vertical en vivo (Mirror Y)" class="w-11 py-0.5 rounded bg-surface-container text-on-surface-variant font-mono text-[10px]">↕ Y</button>
+
+          <div class="w-8 h-px bg-outline-variant my-1"></div>
           <button id="btn-undo" title="Deshacer (Ctrl+Z)" class="w-11 h-7 rounded bg-surface-container text-on-surface-variant hover:text-on-surface flex items-center justify-center">
             <span class="material-symbols-outlined text-base">undo</span>
           </button>
@@ -416,6 +454,27 @@
             <p class="text-xs text-outline bg-surface-container-lowest/80 px-4 py-2 rounded-md border border-outline-variant">
               Abre una imagen de IA para procesarla al instante con el motor Rust
             </p>
+          </div>
+
+          <!-- Floating In-Game Readability PiP (1x/2x/3x Game Mockup + Silhouette Test) -->
+          <div id="readability-pip" class="hidden rounded-md bg-surface-container-low border border-outline-variant p-2 flex flex-col gap-1.5" style="position:absolute; right:12px; bottom:12px; width:246px; z-index:20;">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[10px] font-semibold text-on-surface">VISTA IN-GAME</span>
+              <div class="flex items-center gap-1">
+                <button data-rscale="1" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">1×</button>
+                <button data-rscale="2" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">2×</button>
+                <button data-rscale="3" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">3×</button>
+                <button id="btn-readability-silhouette" type="button" title="Test de silueta pura (comprueba legibilidad de forma)" class="px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Silueta</button>
+                <button id="btn-close-readability" type="button" class="px-1 text-xs text-on-surface-variant hover:text-on-surface">✕</button>
+              </div>
+            </div>
+            <canvas id="readability-canvas" width="228" height="128" class="w-full rounded-sm border border-outline-variant pixelated block"></canvas>
+            <div class="grid grid-cols-4 gap-1">
+              <button data-rscene="day" type="button" class="rscene-btn py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold">Día</button>
+              <button data-rscene="forest" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Bosque</button>
+              <button data-rscene="dungeon" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Noche</button>
+              <button data-rscene="desert" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Arena</button>
+            </div>
           </div>
         </div>
       </div>
@@ -437,7 +496,11 @@
           <button id="btn-move-frame-right" type="button" title="Mover frame actual hacia adelante" class="px-1.5 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] text-on-surface-variant hover:text-primary">→</button>
           <button id="btn-del-frame" type="button" title="Eliminar frame actual" class="px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-error hover:border-primary">✕</button>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-1 text-xs text-on-surface-variant cursor-pointer" title="Onion Skinning (O): muestra el frame anterior en rojo y el siguiente en azul">
+            <input id="chk-onion-skin" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+            <span>Cebolla</span>
+          </label>
           <span class="text-xs text-on-surface-variant">FPS:</span>
           <select id="sel-fps" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-0.5 font-mono text-xs text-on-surface">
             <option value="4">4</option>
@@ -557,9 +620,26 @@
             </div>
           </div>
           <label class="flex items-center justify-between text-xs">
-            <span>Repetible horizontal (Tile X)</span>
+            <span>Vista previa repetida (Tile X)</span>
             <input id="chk-tile-x" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
           </label>
+          <div class="grid grid-cols-2 gap-1.5 text-xs">
+            <label class="flex items-center justify-between px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant cursor-pointer" title="Elimina la costura izquierda-derecha mediante fusión toroidal Oklab">
+              <span>Seamless X</span>
+              <input id="chk-seamless-x" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+            </label>
+            <label class="flex items-center justify-between px-2 py-1 rounded bg-surface-container-lowest border border-outline-variant cursor-pointer" title="Elimina la costura arriba-abajo para tiles de suelo/terreno top-down">
+              <span>Seamless Y</span>
+              <input id="chk-seamless-y" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+            </label>
+          </div>
+          <div id="seamless-blend-wrap" class="hidden flex flex-col gap-0.5 pl-2 border-l-2 border-primary/40">
+            <div class="flex justify-between text-[11px]">
+              <span class="text-on-surface-variant">Fusión de costura</span>
+              <span id="val-seamless-blend" class="font-mono text-primary">20%</span>
+            </div>
+            <input id="rng-seamless-blend" type="range" min="5" max="40" value="20" class="w-full accent-primary">
+          </div>
 
           <div class="h-px bg-outline-variant/60 my-0.5"></div>
           <label class="flex items-center justify-between text-xs">
@@ -621,9 +701,54 @@
           </div>
         </section>
 
+        <!-- 2C. Atlas 2D & Animación Unity (solo modo Sprite Sheet) -->
+        <section id="sec-sheet-pack" class="hidden rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">ATLAS 2D &amp; ANIMACIÓN</h3>
+            <span id="lbl-sheet-grid-badge" class="font-mono text-[10px] text-primary">1×1</span>
+          </div>
+
+          <div class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Empaquetado de grilla</span>
+            <div class="grid grid-cols-3 gap-1">
+              <button data-slayout="horizontal" type="button" class="sheet-layout-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Tira N×1</button>
+              <button data-slayout="compact_2d" type="button" title="Calcula cols×rows compacto amigable para GPU (máx 2048 px)" class="sheet-layout-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Grilla 2D</button>
+              <button data-slayout="fixed_cols" type="button" class="sheet-layout-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Columnas</button>
+            </div>
+          </div>
+
+          <label id="sheet-cols-wrap" class="hidden flex items-center justify-between text-xs pl-2 border-l-2 border-primary/40">
+            <span class="text-on-surface-variant">Columnas fijas</span>
+            <input id="inp-sheet-cols" type="number" min="1" max="32" value="4" class="w-20 rounded bg-surface-container-lowest border border-outline-variant px-2 py-0.5 font-mono text-xs text-on-surface">
+          </label>
+
+          <div class="h-px bg-outline-variant/60 my-0.5"></div>
+
+          <label class="flex items-center justify-between text-xs">
+            <span>Auto-generar <span class="font-mono text-[11px] text-primary">.anim</span> (sidecar JSON)</span>
+            <input id="chk-export-anim-meta" type="checkbox" checked class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <div id="anim-meta-controls" class="flex flex-col gap-1.5 pl-2 border-l-2 border-primary/40">
+            <label class="flex items-center justify-between text-xs">
+              <span class="text-on-surface-variant">Animación en bucle (Loop)</span>
+              <input id="chk-anim-loop" type="checkbox" checked class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+            </label>
+
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-on-surface-variant">Clips / Tags (opcional)</span>
+              <button id="btn-add-anim-clip" type="button" class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold hover:border-primary">+ Clip</button>
+            </div>
+            <div id="anim-clips-list" class="flex flex-col gap-1"></div>
+          </div>
+        </section>
+
         <!-- 3. Pixelado & Color -->
         <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
-          <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">PIXELADO &amp; COLOR</h3>
+          <div class="flex items-center justify-between">
+            <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">PIXELADO &amp; COLOR</h3>
+            <span class="font-mono text-[10px] text-primary">Oklab</span>
+          </div>
           <label class="flex flex-col gap-1 text-xs">
             <span class="text-on-surface-variant">Muestreo</span>
             <select id="sel-sampling" class="rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-xs text-on-surface">
@@ -662,7 +787,7 @@
             <div class="grid grid-cols-3 gap-1">
               <button data-outline="none" class="outline-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Ninguno</button>
               <button data-outline="black" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Negro</button>
-              <button data-outline="dark_auto" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Oscuro</button>
+              <button data-outline="dark_auto" title="Contorno oscuro con Hue-Shifting perceptual en Oklch" class="outline-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Hue-Shift</button>
             </div>
           </div>
 
@@ -734,6 +859,130 @@
               <button data-ppu="128" class="ppu-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[11px]">128</button>
             </div>
           </div>
+        </section>
+
+        <!-- 5. Iluminación URP 2D (Unity 6 Secondary Textures) -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">ILUMINACIÓN URP 2D</h3>
+            <span class="font-mono text-[10px] text-primary">_NormalMap • _Emission</span>
+          </div>
+
+          <div class="flex flex-col gap-1 text-xs">
+            <span class="text-on-surface-variant">Vista previa en lienzo</span>
+            <div class="grid grid-cols-4 gap-1">
+              <button data-lview="albedo" type="button" class="lview-btn py-1 rounded bg-primary text-on-primary text-[11px] font-semibold">Albedo</button>
+              <button data-lview="normal" type="button" class="lview-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Normal</button>
+              <button data-lview="emission" type="button" class="lview-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Emisión</button>
+              <button data-lview="lit" type="button" title="Mueve el cursor sobre el lienzo para simular una Point Light 2D" class="lview-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[11px]">Luz 2D</button>
+            </div>
+          </div>
+
+          <div id="lit-sim-controls" class="hidden flex flex-col gap-1.5 pl-2 border-l-2 border-primary/40">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-on-surface-variant">Color Point Light 2D</span>
+              <input id="inp-light-color" type="color" value="#ffd28a" class="w-7 h-5 rounded border border-outline-variant bg-surface-container-lowest cursor-pointer">
+            </div>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Luz ambiente</span>
+                <span id="val-light-ambient" class="font-mono text-primary">25%</span>
+              </div>
+              <input id="rng-light-ambient" type="range" min="0" max="80" value="25" class="w-full accent-primary">
+            </div>
+          </div>
+
+          <div class="h-px bg-outline-variant/60 my-0.5"></div>
+
+          <label class="flex items-center justify-between text-xs">
+            <span>Exportar Normal Map (<span class="font-mono text-[11px] text-primary">*_n.png</span>)</span>
+            <input id="chk-export-normal" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <div id="normal-map-controls" class="hidden flex flex-col gap-1.5 pl-2 border-l-2 border-primary/40">
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Volumen silueta (Bevel)</span>
+                <span id="val-n-bevel" class="font-mono text-primary">115%</span>
+              </div>
+              <input id="rng-n-bevel" type="range" min="0" max="250" value="115" class="w-full accent-primary">
+            </div>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Radio bisel</span>
+                <span id="val-n-radius" class="font-mono text-primary">5 px</span>
+              </div>
+              <input id="rng-n-radius" type="range" min="1" max="16" value="5" class="w-full accent-primary">
+            </div>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Relieve interno</span>
+                <span id="val-n-detail" class="font-mono text-primary">85%</span>
+              </div>
+              <input id="rng-n-detail" type="range" min="0" max="250" value="85" class="w-full accent-primary">
+            </div>
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-on-surface-variant">Bandas retro</span>
+              <div class="grid grid-cols-3 gap-1 w-36">
+                <button data-nquant="0" type="button" class="nquant-btn py-0.5 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">Suave</button>
+                <button data-nquant="6" type="button" class="nquant-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">6 pasos</button>
+                <button data-nquant="3" type="button" class="nquant-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">3 pasos</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="flex items-center justify-between text-xs">
+            <span>Exportar Emisión (<span class="font-mono text-[11px] text-primary">*_e.png</span>)</span>
+            <input id="chk-export-emission" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <div id="emission-map-controls" class="hidden flex flex-col gap-1.5 pl-2 border-l-2 border-primary/40">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-on-surface-variant">Colores emisivos</span>
+              <div class="flex items-center gap-1">
+                <button id="btn-emission-auto" type="button" class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold hover:border-primary">Auto brillo</button>
+                <button id="btn-emission-clear" type="button" class="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] text-on-surface-variant hover:text-on-surface">✕</button>
+              </div>
+            </div>
+            <div id="emission-swatch-grid" class="grid grid-cols-6 gap-1"></div>
+            <div class="flex flex-col gap-0.5">
+              <div class="flex justify-between text-[11px]">
+                <span class="text-on-surface-variant">Intensidad emisión</span>
+                <span id="val-e-intensity" class="font-mono text-primary">100%</span>
+              </div>
+              <input id="rng-e-intensity" type="range" min="10" max="100" value="100" class="w-full accent-primary">
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Palette Swap (Textura Indexada + LUT 1px) -->
+        <section class="rounded-md bg-surface-container border border-outline-variant p-2.5 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h3 class="text-[11px] font-semibold text-on-surface-variant tracking-wide">PALETTE SWAP (LUT)</h3>
+            <span class="font-mono text-[10px] text-primary">_idx • K×1</span>
+          </div>
+
+          <div class="grid grid-cols-4 gap-1">
+            <button data-pswap="base" type="button" class="pswap-btn py-1 rounded bg-primary text-on-primary text-[10px] font-semibold">Base</button>
+            <button data-pswap="fire" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Fuego</button>
+            <button data-pswap="ice" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Hielo</button>
+            <button data-pswap="poison" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Veneno</button>
+            <button data-pswap="shadow" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Sombra</button>
+            <button data-pswap="gold" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Élite</button>
+            <button data-pswap="player2" type="button" class="pswap-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">P2</button>
+            <button id="btn-pswap-apply" type="button" title="Aplicar variante activa permanentemente al lienzo (con Undo)" class="py-1 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold text-primary hover:border-primary">Aplicar</button>
+          </div>
+
+          <div id="lut-strip-preview" class="hidden h-3 w-full rounded-sm overflow-hidden border border-outline-variant flex"></div>
+
+          <label class="flex items-center justify-between text-[11px]">
+            <span class="text-on-surface-variant">Incluir PNGs recoloreados (baked)</span>
+            <input id="chk-pswap-baked" type="checkbox" class="rounded bg-surface-container-lowest border border-outline-variant text-primary focus:ring-primary">
+          </label>
+
+          <button id="btn-export-pswap" type="button" class="w-full py-1.5 rounded bg-surface-container-high border border-outline-variant hover:border-primary text-xs font-semibold text-on-surface transition-colors">
+            Exportar Pack LUT (_idx + 7 LUTs)...
+          </button>
         </section>
       </div>
 

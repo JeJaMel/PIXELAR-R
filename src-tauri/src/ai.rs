@@ -189,20 +189,8 @@ fn parse_hex_rgb(hex: &str) -> Option<[u8; 3]> {
 }
 
 fn extract_hex_palette(img: &RgbaImage, max_colors: usize) -> Vec<String> {
-    let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
-    for px in img.as_raw().as_chunks::<4>().0 {
-        if px[3] > 0 {
-            let rgb = [px[0], px[1], px[2]];
-            if !unique.contains(&rgb) {
-                unique.push(rgb);
-                if unique.len() >= max_colors {
-                    break;
-                }
-            }
-        }
-    }
-    unique.sort_unstable();
-    unique
+    pixelar_core::palette_swap::extract_unique_rgb_colors(img, max_colors)
+        .0
         .into_iter()
         .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect()

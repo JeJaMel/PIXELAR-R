@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/pixelar-core",
+    "crates/pixelar-cli",
     "src-tauri",
 ]
 
@@ -23,9 +24,12 @@ overflow-checks = false
 
 # Application-level release optimizations (portable: no target-cpu=native)
 [profile.release]
-lto = "thin"
+opt-level = 3
+lto = "fat"
 codegen-units = 1
+strip = "symbols"
 
 # Keep line tables for profiler symbol resolution in benchmarks
 [profile.bench]
 debug = 1
+strip = "none"

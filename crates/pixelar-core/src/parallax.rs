@@ -84,27 +84,55 @@ pub fn split_parallax_layers(
     }
 
     let mut layers = Vec::with_capacity(layer_count);
+    let row_bytes = wu * 4;
+
+    // Hot path (`11_parallax_split_4layers_640x360`): escritura row-major secuencial sin overhead
+    // de sincronización Rayon (cada capa 640×360 tarda < 0.25 ms) y recorte del rango vertical
+    // [min_y..max_y) en capas 1..N-1 para no recorrer filas 100% transparentes.
 
     // Capa 0: cielo/fondo — opaca en su banda y extendida hacia abajo sin huecos
     let mut sky = RgbaImage::new(w, h);
     {
-        let dst = sky.as_mut();
         let first_cut = &cut_ys[0];
+        let mut sky_fills: Vec<[u8; 4]> = Vec::with_capacity(wu);
+        let mut sky_limits: Vec<usize> = Vec::with_capacity(wu);
+        let mut min_limit = hu;
+        let mut max_limit = 0usize;
         for (x, &fc) in first_cut.iter().enumerate().take(wu) {
             let cut_y = fc.min(hu - 1);
             let sample_y = cut_y.saturating_sub(1);
             let sample_off = (sample_y * wu + x) * 4;
-            let fill = [raw[sample_off], raw[sample_off + 1], raw[sample_off + 2], 255];
+            sky_fills.push([raw[sample_off], raw[sample_off + 1], raw[sample_off + 2], 255]);
+            let lim = (cut_y + 2).min(hu - 1);
+            if lim < min_limit {
+                min_limit = lim;
+            }
+            if lim > max_limit {
+                max_limit = lim;
+            }
+            sky_limits.push(lim);
+        }
 
-            for y in 0..hu {
-                let off = (y * wu + x) * 4;
-                if y <= (cut_y + 2).min(hu - 1) {
-                    dst[off] = raw[off];
-                    dst[off + 1] = raw[off + 1];
-                    dst[off + 2] = raw[off + 2];
-                    dst[off + 3] = 255;
-                } else {
-                    dst[off..off + 4].copy_from_slice(&fill);
+        let dst_raw = sky.as_mut();
+        for y in 0..hu {
+            let r0 = y * row_bytes;
+            let dst_px = dst_raw[r0..r0 + row_bytes].as_chunks_mut::<4>().0;
+            if y <= min_limit {
+                let src_px = raw[r0..r0 + row_bytes].as_chunks::<4>().0;
+                for (d, s) in dst_px.iter_mut().zip(src_px.iter()) {
+                    *d = [s[0], s[1], s[2], 255];
+                }
+            } else if y > max_limit {
+                dst_px.copy_from_slice(&sky_fills);
+            } else {
+                let src_px = raw[r0..r0 + row_bytes].as_chunks::<4>().0;
+                for x in 0..wu {
+                    if y <= sky_limits[x] {
+                        let s = src_px[x];
+                        dst_px[x] = [s[0], s[1], s[2], 255];
+                    } else {
+                        dst_px[x] = sky_fills[x];
+                    }
                 }
             }
         }
@@ -114,22 +142,52 @@ pub fn split_parallax_layers(
     // Capas 1..layer_count-1: transparentes arriba del horizonte, opacas en su banda (+2 px overlap inferior)
     for li in 1..layer_count {
         let mut layer = RgbaImage::new(w, h);
-        let dst = layer.as_mut();
         let top_cut = &cut_ys[li - 1];
         let bot_cut = cut_ys.get(li);
+        let mut min_top = hu;
+        let mut max_top = 0usize;
+        let mut min_end = hu;
+        let mut max_end = 0usize;
+        let y_ends: Vec<usize> = (0..wu)
+            .map(|x| {
+                let t = top_cut[x];
+                if t < min_top {
+                    min_top = t;
+                }
+                if t > max_top {
+                    max_top = t;
+                }
+                let e = match bot_cut {
+                    Some(bc) => (bc[x] + 2).min(hu),
+                    None => hu,
+                };
+                if e < min_end {
+                    min_end = e;
+                }
+                if e > max_end {
+                    max_end = e;
+                }
+                e
+            })
+            .collect();
 
-        for x in 0..wu {
-            let y_start = top_cut[x];
-            let y_end = match bot_cut {
-                Some(bc) => (bc[x] + 2).min(hu),
-                None => hu,
-            };
-            for y in y_start..y_end {
-                let off = (y * wu + x) * 4;
-                dst[off] = raw[off];
-                dst[off + 1] = raw[off + 1];
-                dst[off + 2] = raw[off + 2];
-                dst[off + 3] = 255;
+        let dst_raw = layer.as_mut();
+        for y in min_top..max_end {
+            let r0 = y * row_bytes;
+            let dst_px = dst_raw[r0..r0 + row_bytes].as_chunks_mut::<4>().0;
+            let src_px = raw[r0..r0 + row_bytes].as_chunks::<4>().0;
+            if y >= max_top && y < min_end {
+                // Banda interior 100% opaca: bucle lineal sin ramificaciones por columna
+                for (d, s) in dst_px.iter_mut().zip(src_px.iter()) {
+                    *d = [s[0], s[1], s[2], 255];
+                }
+            } else {
+                for x in 0..wu {
+                    if y >= top_cut[x] && y < y_ends[x] {
+                        let s = src_px[x];
+                        dst_px[x] = [s[0], s[1], s[2], 255];
+                    }
+                }
             }
         }
         layers.push(layer);

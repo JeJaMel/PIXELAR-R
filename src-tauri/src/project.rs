@@ -7,11 +7,12 @@
 use base64::Engine as _;
 use image::{ImageFormat, RgbaImage};
 use pixelar_core::config::PixelarConfig;
+use pixelar_core::spritesheet::AnimationClipTag;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-pub const PROJECT_VERSION: u32 = 1;
+pub const PROJECT_VERSION: u32 = 2;
 
 fn default_fps() -> u32 {
     8
@@ -25,6 +26,12 @@ fn default_secondary() -> String {
 fn default_brush() -> u32 {
     1
 }
+fn default_true() -> bool {
+    true
+}
+fn default_opacity() -> u8 {
+    100
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectFramePng {
@@ -34,15 +41,31 @@ pub struct ProjectFramePng {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectLayerPng {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
+    pub width: u32,
+    pub height: u32,
+    pub png_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PixelarProjectFile {
     pub version: u32,
-    pub mode: String, // "single" | "sheet"
+    pub mode: String, // "single" | "sheet" | "background"
     pub unity_filename: String,
     pub config: PixelarConfig,
     pub source_path: Option<String>,
     pub width: u32,
     pub height: u32,
     pub canvas_png_b64: Option<String>,
+    #[serde(default)]
+    pub layers: Vec<ProjectLayerPng>,
+    #[serde(default)]
+    pub active_layer_idx: usize,
     #[serde(default)]
     pub frames: Vec<ProjectFramePng>,
     #[serde(default = "default_fps")]
@@ -57,10 +80,24 @@ pub struct PixelarProjectFile {
     pub brush_size: u32,
     #[serde(default)]
     pub show_grid: bool,
+    #[serde(default)]
+    pub anim_clips: Vec<AnimationClipTag>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SaveProjectFrameInput {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_b64: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveProjectLayerInput {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
     pub width: u32,
     pub height: u32,
     pub rgba_b64: String,
@@ -77,6 +114,10 @@ pub struct SaveProjectRequest {
     pub height: u32,
     pub rgba_b64: Option<String>,
     #[serde(default)]
+    pub layers: Vec<SaveProjectLayerInput>,
+    #[serde(default)]
+    pub active_layer_idx: usize,
+    #[serde(default)]
     pub frames: Vec<SaveProjectFrameInput>,
     #[serde(default = "default_fps")]
     pub fps: u32,
@@ -90,6 +131,8 @@ pub struct SaveProjectRequest {
     pub brush_size: u32,
     #[serde(default)]
     pub show_grid: bool,
+    #[serde(default)]
+    pub anim_clips: Vec<AnimationClipTag>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +146,16 @@ pub struct SaveProjectResponse {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LoadedFrameRgba {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadedLayerRgba {
+    pub name: String,
+    pub visible: bool,
+    pub opacity: u8,
     pub width: u32,
     pub height: u32,
     pub rgba_b64: String,
@@ -123,6 +176,8 @@ pub struct LoadProjectResponse {
     pub width: u32,
     pub height: u32,
     pub rgba_b64: Option<String>,
+    pub layers: Vec<LoadedLayerRgba>,
+    pub active_layer_idx: usize,
     pub frames: Vec<LoadedFrameRgba>,
     pub palette: Vec<String>,
     pub color_count: usize,
@@ -133,6 +188,7 @@ pub struct LoadProjectResponse {
     pub secondary_color: String,
     pub brush_size: u32,
     pub show_grid: bool,
+    pub anim_clips: Vec<AnimationClipTag>,
 }
 
 fn rgba_b64_to_image(width: u32, height: u32, rgba_b64: &str) -> Result<RgbaImage, String> {
@@ -160,20 +216,9 @@ fn decode_png_b64(png_b64: &str) -> Result<RgbaImage, String> {
 }
 
 fn extract_palette(img: &RgbaImage, max_colors: usize) -> (Vec<String>, usize) {
-    let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
-    for px in img.as_raw().as_chunks::<4>().0 {
-        if px[3] > 0 {
-            let rgb = [px[0], px[1], px[2]];
-            if !unique.contains(&rgb) {
-                unique.push(rgb);
-            }
-        }
-    }
-    unique.sort_unstable();
-    let total = unique.len();
-    let hex_list = unique
+    let (colors, total) = pixelar_core::palette_swap::extract_unique_rgb_colors(img, max_colors);
+    let hex_list = colors
         .into_iter()
-        .take(max_colors)
         .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect();
     (hex_list, total)
@@ -204,6 +249,20 @@ pub fn save_project_to_disk(req: SaveProjectRequest) -> Result<(PathBuf, SavePro
     } else {
         None
     };
+
+    let mut layers_png = Vec::with_capacity(req.layers.len());
+    for l in &req.layers {
+        let img = rgba_b64_to_image(l.width, l.height, &l.rgba_b64)?;
+        let png_b64 = encode_png_b64(&img)?;
+        layers_png.push(ProjectLayerPng {
+            name: l.name.clone(),
+            visible: l.visible,
+            opacity: l.opacity.min(100),
+            width: l.width,
+            height: l.height,
+            png_b64,
+        });
+    }
 
     let mut frames_png = Vec::with_capacity(req.frames.len());
     for f in &req.frames {
@@ -236,6 +295,8 @@ pub fn save_project_to_disk(req: SaveProjectRequest) -> Result<(PathBuf, SavePro
         width: req.width,
         height: req.height,
         canvas_png_b64,
+        layers: layers_png,
+        active_layer_idx: req.active_layer_idx,
         frames: frames_png,
         fps: req.fps,
         anim_idx: req.anim_idx,
@@ -243,6 +304,7 @@ pub fn save_project_to_disk(req: SaveProjectRequest) -> Result<(PathBuf, SavePro
         secondary_color: req.secondary_color,
         brush_size: req.brush_size,
         show_grid: req.show_grid,
+        anim_clips: req.anim_clips,
     };
 
     let json = serde_json::to_string_pretty(&project)
@@ -266,9 +328,14 @@ pub fn save_project_to_disk(req: SaveProjectRequest) -> Result<(PathBuf, SavePro
     Ok((out_path, resp))
 }
 
-pub fn load_project_from_disk(
-    path: &Path,
-) -> Result<(PixelarProjectFile, Option<RgbaImage>, Vec<RgbaImage>), String> {
+pub struct LoadedProjectDisk {
+    pub project: PixelarProjectFile,
+    pub canvas_img: Option<RgbaImage>,
+    pub layer_imgs: Vec<(String, bool, u8, RgbaImage)>,
+    pub frame_imgs: Vec<RgbaImage>,
+}
+
+pub fn load_project_from_disk(path: &Path) -> Result<LoadedProjectDisk, String> {
     if !path.is_file() {
         return Err(format!("El proyecto no existe en disco: {}", path.display()));
     }
@@ -282,22 +349,42 @@ pub fn load_project_from_disk(
         None => None,
     };
 
+    let mut layer_imgs = Vec::with_capacity(project.layers.len());
+    for l in &project.layers {
+        layer_imgs.push((
+            l.name.clone(),
+            l.visible,
+            l.opacity.min(100),
+            decode_png_b64(&l.png_b64)?,
+        ));
+    }
+
     let mut frame_imgs = Vec::with_capacity(project.frames.len());
     for f in &project.frames {
         frame_imgs.push(decode_png_b64(&f.png_b64)?);
     }
 
-    Ok((project, canvas_img, frame_imgs))
+    Ok(LoadedProjectDisk {
+        project,
+        canvas_img,
+        layer_imgs,
+        frame_imgs,
+    })
 }
 
 pub fn build_load_response(
     norm_path: &Path,
-    project: PixelarProjectFile,
-    canvas_img: Option<&RgbaImage>,
-    frame_imgs: &[RgbaImage],
+    disk: LoadedProjectDisk,
     source_meta: Option<(String, u32, u32, String)>,
 ) -> Result<LoadProjectResponse, String> {
-    let active_for_palette = canvas_img.or_else(|| frame_imgs.first());
+    let LoadedProjectDisk {
+        project,
+        canvas_img,
+        layer_imgs,
+        frame_imgs,
+    } = disk;
+
+    let active_for_palette = canvas_img.as_ref().or_else(|| frame_imgs.first());
     let (palette, color_count) = match active_for_palette {
         Some(img) => extract_palette(img, 64),
         None => (Vec::new(), 0),
@@ -308,7 +395,20 @@ pub fn build_load_response(
     };
 
     let rgba_b64 = canvas_img
+        .as_ref()
         .map(|img| base64::engine::general_purpose::STANDARD.encode(img.as_raw()));
+
+    let layers = layer_imgs
+        .into_iter()
+        .map(|(name, visible, opacity, img)| LoadedLayerRgba {
+            name,
+            visible,
+            opacity,
+            width: img.width(),
+            height: img.height(),
+            rgba_b64: base64::engine::general_purpose::STANDARD.encode(img.as_raw()),
+        })
+        .collect();
 
     let frames = frame_imgs
         .iter()
@@ -344,6 +444,8 @@ pub fn build_load_response(
         width: project.width,
         height: project.height,
         rgba_b64,
+        layers,
+        active_layer_idx: project.active_layer_idx,
         frames,
         palette,
         color_count,
@@ -354,6 +456,7 @@ pub fn build_load_response(
         secondary_color: project.secondary_color,
         brush_size: project.brush_size,
         show_grid: project.show_grid,
+        anim_clips: project.anim_clips,
     })
 }
 
@@ -363,10 +466,14 @@ mod tests {
     use image::Rgba;
 
     #[test]
-    fn roundtrip_single_project_preserves_pixels_and_config() {
+    fn roundtrip_single_project_preserves_pixels_layers_and_config() {
         let mut img = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
         img.put_pixel(3, 4, Rgba([255, 220, 40, 255]));
         let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(img.as_raw());
+
+        let mut fx = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
+        fx.put_pixel(5, 2, Rgba([40, 230, 255, 255]));
+        let fx_b64 = base64::engine::general_purpose::STANDARD.encode(fx.as_raw());
 
         let cfg = PixelarConfig {
             target_width: 8,
@@ -378,7 +485,7 @@ mod tests {
             ..PixelarConfig::default()
         };
 
-        let tmp = std::env::temp_dir().join("pixelar_test_roundtrip.pixelar");
+        let tmp = std::env::temp_dir().join("pixelar_test_roundtrip_v2.pixelar");
         let req = SaveProjectRequest {
             output_path: tmp.to_string_lossy().to_string(),
             mode: "single".to_string(),
@@ -387,7 +494,26 @@ mod tests {
             source_path: None,
             width: 8,
             height: 8,
-            rgba_b64: Some(rgba_b64),
+            rgba_b64: Some(rgba_b64.clone()),
+            layers: vec![
+                SaveProjectLayerInput {
+                    name: "Base".to_string(),
+                    visible: true,
+                    opacity: 100,
+                    width: 8,
+                    height: 8,
+                    rgba_b64,
+                },
+                SaveProjectLayerInput {
+                    name: "VFX".to_string(),
+                    visible: true,
+                    opacity: 80,
+                    width: 8,
+                    height: 8,
+                    rgba_b64: fx_b64,
+                },
+            ],
+            active_layer_idx: 1,
             frames: Vec::new(),
             fps: 8,
             anim_idx: 0,
@@ -395,22 +521,28 @@ mod tests {
             secondary_color: "#ffffff".to_string(),
             brush_size: 2,
             show_grid: true,
+            anim_clips: Vec::new(),
         };
 
         let (saved_path, save_resp) = save_project_to_disk(req).expect("save ok");
         assert_eq!(save_resp.width, 8);
 
-        let (loaded, canvas, frames) = load_project_from_disk(&saved_path).expect("load ok");
-        assert_eq!(loaded.version, PROJECT_VERSION);
-        assert_eq!(loaded.unity_filename, "spr_hero_8x8.png");
-        assert!(loaded.config.cleanup_orphans);
-        assert!(loaded.config.adjust_colors);
-        assert_eq!(loaded.config.contrast, 15);
-        assert_eq!(loaded.brush_size, 2);
-        assert!(loaded.show_grid);
-        assert!(frames.is_empty());
+        let disk = load_project_from_disk(&saved_path).expect("load ok");
+        assert_eq!(disk.project.version, PROJECT_VERSION);
+        assert_eq!(disk.project.unity_filename, "spr_hero_8x8.png");
+        assert!(disk.project.config.cleanup_orphans);
+        assert!(disk.project.config.adjust_colors);
+        assert_eq!(disk.project.config.contrast, 15);
+        assert_eq!(disk.project.brush_size, 2);
+        assert!(disk.project.show_grid);
+        assert!(disk.frame_imgs.is_empty());
+        assert_eq!(disk.layer_imgs.len(), 2);
+        assert_eq!(disk.layer_imgs[1].0, "VFX");
+        assert_eq!(disk.layer_imgs[1].2, 80);
+        assert_eq!(disk.layer_imgs[1].3.get_pixel(5, 2).0, [40, 230, 255, 255]);
+        assert_eq!(disk.project.active_layer_idx, 1);
 
-        let c = canvas.expect("canvas present");
+        let c = disk.canvas_img.expect("canvas present");
         assert_eq!(c.get_pixel(3, 4).0, [255, 220, 40, 255]);
         assert_eq!(c.get_pixel(0, 0).0, [0, 0, 0, 0]);
 

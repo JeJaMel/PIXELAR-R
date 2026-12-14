@@ -1,7 +1,7 @@
 //! Detección de frames, normalización de escala compartida y empaquetado de sprite sheets.
 
 use crate::background::remove_solid_background;
-use crate::config::{Alignment, OutlineMode, PixelarConfig};
+use crate::config::{Alignment, OutlineMode, PixelarConfig, SheetLayout};
 use crate::pipeline::frame_sprite;
 use crate::pixelize::{
     add_pixel_outline, adjust_contrast_saturation, auto_crop, binarize_alpha,
@@ -10,6 +10,7 @@ use crate::pixelize::{
 };
 use image::RgbaImage;
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,26 +28,24 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let mut bi = b.chars().peekable();
     while let (Some(&ac), Some(&bc)) = (ai.peek(), bi.peek()) {
         if ac.is_ascii_digit() && bc.is_ascii_digit() {
-            let mut an = String::new();
+            let mut av = 0u64;
             while let Some(&c) = ai.peek() {
                 if c.is_ascii_digit() {
-                    an.push(c);
+                    av = av.saturating_mul(10).saturating_add((c as u8 - b'0') as u64);
                     ai.next();
                 } else {
                     break;
                 }
             }
-            let mut bn = String::new();
+            let mut bv = 0u64;
             while let Some(&c) = bi.peek() {
                 if c.is_ascii_digit() {
-                    bn.push(c);
+                    bv = bv.saturating_mul(10).saturating_add((c as u8 - b'0') as u64);
                     bi.next();
                 } else {
                     break;
                 }
             }
-            let av: u64 = an.parse().unwrap_or(0);
-            let bv: u64 = bn.parse().unwrap_or(0);
             match av.cmp(&bv) {
                 std::cmp::Ordering::Equal => continue,
                 ord => return ord,
@@ -107,51 +106,52 @@ pub fn extract_frames_from_strip(
 
     let mut visited = vec![0u8; total];
     let mut boxes: Vec<(u32, u32, u32, u32)> = Vec::new();
-    let mut stack: Vec<u32> = Vec::with_capacity(4096);
+    let mut stack: Vec<(usize, usize)> = Vec::with_capacity(4096);
 
-    for start in 0..total {
-        if visited[start] != 0 || raw[start * 4 + 3] == 0 {
-            continue;
-        }
-        visited[start] = 1;
-        stack.push(start as u32);
+    for sy in 0..hu {
+        let srow = sy * wu;
+        for sx in 0..wu {
+            let start = srow + sx;
+            if visited[start] != 0 || raw[start * 4 + 3] == 0 {
+                continue;
+            }
+            visited[start] = 1;
+            stack.push((sx, sy));
 
-        let mut area = 0usize;
-        let mut min_x = w;
-        let mut min_y = h;
-        let mut max_x = 0u32;
-        let mut max_y = 0u32;
+            let mut area = 0usize;
+            let mut min_x = w;
+            let mut min_y = h;
+            let mut max_x = 0u32;
+            let mut max_y = 0u32;
 
-        while let Some(idx_u32) = stack.pop() {
-            let idx = idx_u32 as usize;
-            area += 1;
-            let x = idx % wu;
-            let y = idx / wu;
-            let xu = x as u32;
-            let yu = y as u32;
-            min_x = min_x.min(xu);
-            min_y = min_y.min(yu);
-            max_x = max_x.max(xu);
-            max_y = max_y.max(yu);
+            while let Some((x, y)) = stack.pop() {
+                area += 1;
+                let xu = x as u32;
+                let yu = y as u32;
+                min_x = min_x.min(xu);
+                min_y = min_y.min(yu);
+                max_x = max_x.max(xu);
+                max_y = max_y.max(yu);
 
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(wu - 1);
-            let y0 = y.saturating_sub(1);
-            let y1 = (y + 1).min(hu - 1);
-            for ny in y0..=y1 {
-                let row_off = ny * wu;
-                for nx in x0..=x1 {
-                    let nidx = row_off + nx;
-                    if visited[nidx] == 0 && raw[nidx * 4 + 3] > 0 {
-                        visited[nidx] = 1;
-                        stack.push(nidx as u32);
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(wu - 1);
+                let y0 = y.saturating_sub(1);
+                let y1 = (y + 1).min(hu - 1);
+                for ny in y0..=y1 {
+                    let row_off = ny * wu;
+                    for nx in x0..=x1 {
+                        let nidx = row_off + nx;
+                        if visited[nidx] == 0 && raw[nidx * 4 + 3] > 0 {
+                            visited[nidx] = 1;
+                            stack.push((nx, ny));
+                        }
                     }
                 }
             }
-        }
 
-        if area >= min_area {
-            boxes.push((min_x, min_y, max_x + 1, max_y + 1));
+            if area >= min_area {
+                boxes.push((min_x, min_y, max_x + 1, max_y + 1));
+            }
         }
     }
 
@@ -224,9 +224,89 @@ fn merge_boxes_by_rows(
     out
 }
 
-pub fn pack_spritesheet(
+/// Etiqueta de clip de animación dentro de un Sprite Sheet para auto-generación de `.anim` en Unity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnimationClipTag {
+    pub name: String,
+    pub from: usize,
+    pub to: usize,
+    pub fps: u32,
+    pub loop_time: bool,
+}
+
+/// Metadatos sidecar (`*.anim.json`) consumidos por `PixelArtImporter.cs` (compatible con `JsonUtility`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SheetAnimMetadata {
+    pub version: u32,
+    pub sheet_filename: String,
+    pub frame_count: usize,
+    pub cols: u32,
+    pub rows: u32,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub pixels_per_unit: u32,
+    pub pivot_x: f32,
+    pub pivot_y: f32,
+    pub fps: u32,
+    pub loop_time: bool,
+    pub clips: Vec<AnimationClipTag>,
+}
+
+/// Calcula las dimensiones óptimas de grilla `(cols, rows)` según `SheetLayout` y tamaño de celda.
+pub fn compute_sheet_grid(
+    frame_count: usize,
+    cell_size: (u32, u32),
+    layout: SheetLayout,
+    fixed_cols: u32,
+) -> (u32, u32) {
+    let n = (frame_count.max(1)) as u32;
+    match layout {
+        SheetLayout::Horizontal => (n, 1),
+        SheetLayout::FixedCols => {
+            let cols = fixed_cols.clamp(1, n);
+            let rows = n.div_ceil(cols);
+            (cols, rows)
+        }
+        SheetLayout::Compact2d => {
+            if n <= 3 {
+                return (n, 1);
+            }
+            let cw = cell_size.0.max(1) as u64;
+            let ch = cell_size.1.max(1) as u64;
+            const GPU_SAFE_MAX_DIM: u64 = 2048;
+
+            let mut best = (n, 1u32);
+            let mut best_score = f64::MAX;
+
+            for cols in 1..=n {
+                let rows = n.div_ceil(cols);
+                let sw = cols as u64 * cw;
+                let sh = rows as u64 * ch;
+                let waste_ratio = ((cols * rows) - n) as f64 / n as f64;
+                let aspect = sw.max(sh) as f64 / sw.min(sh).max(1) as f64;
+                let overflow_penalty = if sw > GPU_SAFE_MAX_DIM || sh > GPU_SAFE_MAX_DIM {
+                    100.0
+                } else {
+                    0.0
+                };
+                let orientation_bias = if rows > cols { 0.25 } else { 0.0 };
+                let score = aspect + 10.0 * waste_ratio + orientation_bias + overflow_penalty;
+                if score < best_score {
+                    best_score = score;
+                    best = (cols, rows);
+                }
+            }
+            best
+        }
+    }
+}
+
+/// Empaqueta frames en una grilla 2D exacta `cols × rows` (orden izquierda→derecha, arriba→abajo).
+pub fn pack_spritesheet_grid(
     frames: &[RgbaImage],
     cell_size: (u32, u32),
+    cols: u32,
+    rows: u32,
     alignment: Alignment,
     padding: u32,
 ) -> Result<RgbaImage, String> {
@@ -235,28 +315,46 @@ pub fn pack_spritesheet(
     }
     let cw = cell_size.0.max(1);
     let ch = cell_size.1.max(1);
-    let sheet_w = cw * frames.len() as u32;
-    let mut sheet = RgbaImage::new(sheet_w, ch);
+    let c = cols.max(1);
+    let r = rows.max((frames.len() as u32).div_ceil(c));
+    let sheet_w = cw * c;
+    let sheet_h = ch * r;
+    let mut sheet = RgbaImage::new(sheet_w, sheet_h);
     let sheet_raw = sheet.as_mut();
     let cell_row_bytes = (cw * 4) as usize;
     let sheet_row_bytes = (sheet_w * 4) as usize;
 
     for (idx, f) in frames.iter().enumerate() {
+        let col = (idx as u32) % c;
+        let row = (idx as u32) / c;
+        if row >= r {
+            break;
+        }
         let aligned: Cow<'_, RgbaImage> = if f.dimensions() == (cw, ch) {
             Cow::Borrowed(f)
         } else {
             Cow::Owned(frame_sprite(f, (cw, ch), alignment, padding))
         };
         let src_raw = aligned.as_raw();
-        let x_byte_off = idx * cell_row_bytes;
+        let x_byte_off = col as usize * cell_row_bytes;
+        let y_row_base = row as usize * ch as usize;
         for y in 0..(ch as usize) {
             let src_start = y * cell_row_bytes;
-            let dst_start = y * sheet_row_bytes + x_byte_off;
+            let dst_start = (y_row_base + y) * sheet_row_bytes + x_byte_off;
             sheet_raw[dst_start..dst_start + cell_row_bytes]
                 .copy_from_slice(&src_raw[src_start..src_start + cell_row_bytes]);
         }
     }
     Ok(sheet)
+}
+
+pub fn pack_spritesheet(
+    frames: &[RgbaImage],
+    cell_size: (u32, u32),
+    alignment: Alignment,
+    padding: u32,
+) -> Result<RgbaImage, String> {
+    pack_spritesheet_grid(frames, cell_size, frames.len().max(1) as u32, 1, alignment, padding)
 }
 
 pub fn process_frame_list(
@@ -362,9 +460,17 @@ pub fn process_frame_list(
         })
         .collect();
 
-    let sheet = pack_spritesheet(
+    let (cols, rows) = compute_sheet_grid(
+        aligned.len(),
+        (cfg.target_width, cfg.target_height),
+        cfg.sheet_layout,
+        cfg.sheet_columns,
+    );
+    let sheet = pack_spritesheet_grid(
         &aligned,
         (cfg.target_width, cfg.target_height),
+        cols,
+        rows,
         cfg.alignment,
         pad,
     )?;
@@ -379,7 +485,12 @@ pub fn process_folder_to_spritesheet(
     process_frame_list(&raw, cfg, true)
 }
 
-pub fn build_spritesheet_filename(source_name: &str, frame_count: usize, prefix: &str) -> String {
+pub fn build_spritesheet_grid_filename(
+    source_name: &str,
+    cols: u32,
+    rows: u32,
+    prefix: &str,
+) -> String {
     let stem = Path::new(source_name)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -405,7 +516,87 @@ pub fn build_spritesheet_filename(source_name: &str, frame_count: usize, prefix:
     } else {
         base.to_string()
     };
-    format!("{full}_sheet_{}x1.png", frame_count.max(1))
+    format!("{full}_sheet_{}x{}.png", cols.max(1), rows.max(1))
+}
+
+pub fn build_spritesheet_filename(source_name: &str, frame_count: usize, prefix: &str) -> String {
+    build_spritesheet_grid_filename(source_name, frame_count.max(1) as u32, 1, prefix)
+}
+
+/// Genera el nombre del sidecar JSON (`<sheet_stem>.anim.json`) junto al PNG del Sprite Sheet.
+pub fn build_anim_meta_filename(sheet_filename: &str) -> String {
+    let stem = Path::new(sheet_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("spr_anim_sheet_1x1");
+    format!("{stem}.anim.json")
+}
+
+/// Construye `SheetAnimMetadata` normalizando pivote, rangos de clips y FPS.
+#[allow(clippy::too_many_arguments)]
+pub fn build_sheet_anim_metadata(
+    sheet_filename: &str,
+    frame_count: usize,
+    cols: u32,
+    rows: u32,
+    frame_width: u32,
+    frame_height: u32,
+    pixels_per_unit: u32,
+    alignment: Alignment,
+    fps: u32,
+    loop_time: bool,
+    clips: Vec<AnimationClipTag>,
+) -> SheetAnimMetadata {
+    let (pivot_x, pivot_y) = match alignment {
+        Alignment::BottomCenter => (0.5, 0.0),
+        Alignment::Center => (0.5, 0.5),
+    };
+    let max_idx = frame_count.saturating_sub(1);
+    let safe_fps = fps.clamp(1, 60);
+    let sanitized_clips = clips
+        .into_iter()
+        .filter(|c| !c.name.trim().is_empty() && frame_count > 0)
+        .map(|c| {
+            let from = c.from.min(max_idx);
+            let to = c.to.clamp(from, max_idx);
+            AnimationClipTag {
+                name: c.name.trim().to_string(),
+                from,
+                to,
+                fps: if c.fps == 0 { safe_fps } else { c.fps.clamp(1, 60) },
+                loop_time: c.loop_time,
+            }
+        })
+        .collect();
+
+    SheetAnimMetadata {
+        version: 1,
+        sheet_filename: sheet_filename.to_string(),
+        frame_count,
+        cols: cols.max(1),
+        rows: rows.max(1),
+        frame_width: frame_width.max(1),
+        frame_height: frame_height.max(1),
+        pixels_per_unit: pixels_per_unit.max(1),
+        pivot_x,
+        pivot_y,
+        fps: safe_fps,
+        loop_time,
+        clips: sanitized_clips,
+    }
+}
+
+/// Escribe el archivo sidecar `*.anim.json` en disco.
+pub fn export_anim_metadata(meta: &SheetAnimMetadata, output_path: &Path) -> Result<PathBuf, String> {
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("Error creando carpeta: {e}"))?;
+        }
+    }
+    let json = serde_json::to_string_pretty(meta)
+        .map_err(|e| format!("Error serializando sidecar .anim.json: {e}"))?;
+    fs::write(output_path, json).map_err(|e| format!("Error guardando sidecar .anim.json: {e}"))?;
+    Ok(output_path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -452,6 +643,34 @@ mod tests {
         assert_eq!(
             build_spritesheet_filename("hero_walk.png", frames.len(), "spr"),
             "spr_hero_walk_sheet_2x1.png"
+        );
+    }
+
+    #[test]
+    fn compact_2d_grid_layout_packs_efficiently() {
+        assert_eq!(compute_sheet_grid(4, (64, 64), SheetLayout::Compact2d, 4), (2, 2));
+        assert_eq!(compute_sheet_grid(8, (64, 64), SheetLayout::Compact2d, 4), (4, 2));
+        assert_eq!(compute_sheet_grid(12, (64, 64), SheetLayout::Compact2d, 4), (4, 3));
+        assert_eq!(compute_sheet_grid(16, (64, 64), SheetLayout::Compact2d, 4), (4, 4));
+        assert_eq!(compute_sheet_grid(7, (64, 64), SheetLayout::FixedCols, 3), (3, 3));
+
+        let frames: Vec<RgbaImage> = (0..5)
+            .map(|i| RgbaImage::from_pixel(8, 8, Rgba([40 * i as u8, 120, 200, 255])))
+            .collect();
+        let sheet = pack_spritesheet_grid(&frames, (8, 8), 3, 2, Alignment::BottomCenter, 0)
+            .expect("2d sheet ok");
+        assert_eq!(sheet.dimensions(), (24, 16));
+        // Frame 3 está en col=0, row=1 -> (0, 8)
+        assert_eq!(sheet.get_pixel(0, 8).0, [120, 120, 200, 255]);
+        // Celda 5 (col=2, row=1 -> 16, 8) permanece transparente
+        assert_eq!(sheet.get_pixel(16, 8).0[3], 0);
+        assert_eq!(
+            build_spritesheet_grid_filename("hero.png", 3, 2, "spr"),
+            "spr_hero_sheet_3x2.png"
+        );
+        assert_eq!(
+            build_anim_meta_filename("spr_hero_sheet_3x2.png"),
+            "spr_hero_sheet_3x2.anim.json"
         );
     }
 }

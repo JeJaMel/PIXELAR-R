@@ -1,0 +1,13 @@
+[package]
+name = "pixelar-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pixelar"
+path = "src/main.rs"
+
+[dependencies]
+pixelar-core = { path = "../pixelar-core" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }

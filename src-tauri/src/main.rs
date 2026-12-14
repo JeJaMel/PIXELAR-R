@@ -8,7 +8,16 @@ use image::{ImageFormat, RgbaImage};
 use pixelar_core::{
     background::remove_solid_background,
     batch::process_batch_parallel,
-    config::{BackgroundFitMode, PixelarConfig, SamplingMode},
+    config::{Alignment, BackgroundFitMode, PixelarConfig, SamplingMode},
+    godot::{write_godot_import_file, write_godot_spriteframes_tres, GodotTextureKind},
+    lighting::{
+        build_secondary_map_filename, generate_emission_map, generate_normal_map,
+        suggest_emissive_colors, LightingConfig,
+    },
+    palette_swap::{
+        apply_palette_lut, build_indexed_filename, build_lut_filename, build_lut_image,
+        encode_indexed_sprite, extract_unique_rgb_colors, generate_variant_palette, PaletteVariant,
+    },
     parallax::{
         build_parallax_layer_filename, default_layer_labels, default_parallax_speeds,
         split_parallax_layers,
@@ -17,11 +26,12 @@ use pixelar_core::{
     pixelize::{finish_background_image, pixelize_sprite_configured, resize_background_image},
     presets::{load_preset, save_preset},
     spritesheet::{
-        build_spritesheet_filename, extract_frames_from_strip, process_folder_to_spritesheet,
-        process_frame_list,
+        build_anim_meta_filename, build_sheet_anim_metadata, build_spritesheet_grid_filename,
+        compute_sheet_grid, export_anim_metadata, extract_frames_from_strip, pack_spritesheet_grid,
+        process_folder_to_spritesheet, process_frame_list, AnimationClipTag,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -45,6 +55,9 @@ struct BgResizeCacheKey {
     target_height: u32,
     bg_fit_mode: BackgroundFitMode,
     sampling_mode: SamplingMode,
+    seamless_x: bool,
+    seamless_y: bool,
+    seamless_blend: u8,
 }
 
 struct AppState {
@@ -137,14 +150,52 @@ struct OpenImageResponse {
 }
 
 #[derive(Serialize)]
-struct ProcessResponse {
+struct ProcessMeta {
     width: u32,
     height: u32,
-    rgba_b64: String,
     palette: Vec<String>,
     color_count: usize,
     elapsed_ms: f64,
     unity_filename: String,
+}
+
+/// Empaqueta metadatos JSON + buffers RGBA crudos en una única respuesta binaria IPC (`tauri::ipc::Response`),
+/// eliminando el +33% de sobrecarga Base64 y copias/decodificaciones en el hot path interactivo de sliders.
+fn pack_binary_ipc<T: Serialize>(meta: &T, payloads: &[&[u8]]) -> Result<tauri::ipc::Response, String> {
+    let meta_bytes =
+        serde_json::to_vec(meta).map_err(|e| format!("Error serializando metadatos IPC: {e}"))?;
+    let payload_total: usize = payloads.iter().map(|p| p.len()).sum();
+    let mut out = Vec::with_capacity(4 + meta_bytes.len() + payload_total);
+    out.extend_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&meta_bytes);
+    for p in payloads {
+        out.extend_from_slice(p);
+    }
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// Desempaqueta una petición binaria IPC (`[u32 meta_len LE][JSON][RGBA crudo]`) enviada desde JS,
+/// evitando serialización Base64 en ambos sentidos en los previews en tiempo real.
+fn unpack_binary_ipc<T: serde::de::DeserializeOwned>(
+    request: &tauri::ipc::Request<'_>,
+) -> Result<(T, Vec<u8>), String> {
+    let raw = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.as_slice(),
+        _ => return Err("Se esperaba payload binario IPC.".to_string()),
+    };
+    if raw.len() < 4 {
+        return Err("Payload binario IPC incompleto.".to_string());
+    }
+    let meta_len = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+    let meta_end = 4usize
+        .checked_add(meta_len)
+        .ok_or_else(|| "Longitud de metadatos IPC inválida.".to_string())?;
+    if raw.len() < meta_end {
+        return Err("Payload binario IPC truncado.".to_string());
+    }
+    let meta: T = serde_json::from_slice(&raw[4..meta_end])
+        .map_err(|e| format!("Metadatos IPC inválidos: {e}"))?;
+    Ok((meta, raw[meta_end..].to_vec()))
 }
 
 #[derive(Serialize)]
@@ -157,6 +208,8 @@ struct FramePayload {
 #[derive(Serialize)]
 struct SheetProcessResponse {
     frames: Vec<FramePayload>,
+    cols: u32,
+    rows: u32,
     sheet_width: u32,
     sheet_height: u32,
     sheet_rgba_b64: String,
@@ -198,21 +251,10 @@ fn encode_png_b64(img: &RgbaImage) -> Result<String, String> {
 }
 
 fn extract_hex_palette(img: &RgbaImage, max_colors: usize) -> (Vec<String>, usize) {
-    // Vec lineal en caché L1 supera a BTreeSet para paletas pequeñas (<= 64 colores)
-    let mut unique: Vec<[u8; 3]> = Vec::with_capacity(max_colors.min(64));
-    for px in img.as_raw().as_chunks::<4>().0 {
-        if px[3] > 0 {
-            let rgb = [px[0], px[1], px[2]];
-            if !unique.contains(&rgb) {
-                unique.push(rgb);
-            }
-        }
-    }
-    unique.sort_unstable();
-    let total = unique.len();
-    let hex_list = unique
+    // Híbrido L1-hot (<= 64 colores) + O(N log N) fallback sin degradación cuadrática
+    let (colors, total) = extract_unique_rgb_colors(img, max_colors);
+    let hex_list = colors
         .into_iter()
-        .take(max_colors)
         .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect();
     (hex_list, total)
@@ -287,7 +329,7 @@ async fn open_image_file(
 async fn process_current_image(
     mut cfg: PixelarConfig,
     state: State<'_, Mutex<AppState>>,
-) -> Result<ProcessResponse, String> {
+) -> Result<tauri::ipc::Response, String> {
     let t0 = Instant::now();
     let (src_path, src_img, cached_bg, cached_bg_resize, root, res_root) = {
         let guard = state.lock().map_err(|_| "Estado bloqueado".to_string())?;
@@ -319,6 +361,9 @@ async fn process_current_image(
             target_height: cfg.target_height,
             bg_fit_mode: cfg.bg_fit_mode,
             sampling_mode: cfg.sampling_mode,
+            seamless_x: cfg.seamless_x,
+            seamless_y: cfg.seamless_y,
+            seamless_blend: cfg.seamless_blend,
         };
         let cached_resize = guard
             .bg_resize_cache
@@ -342,6 +387,9 @@ async fn process_current_image(
         target_height: cfg.target_height,
         bg_fit_mode: cfg.bg_fit_mode,
         sampling_mode: cfg.sampling_mode,
+        seamless_x: cfg.seamless_x,
+        seamless_y: cfg.seamless_y,
+        seamless_blend: cfg.seamless_blend,
     };
 
     let cfg_clone = cfg.clone();
@@ -412,7 +460,6 @@ async fn process_current_image(
 
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (palette, color_count) = extract_hex_palette(&result, 64);
-    let rgba_b64 = base64::engine::general_purpose::STANDARD.encode(result.as_raw());
     let src_name = src_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -420,15 +467,15 @@ async fn process_current_image(
     let prefix = if cfg.is_background_mode { "bg" } else { "spr" };
     let unity_filename = build_unity_filename(src_name, &cfg, prefix);
 
-    Ok(ProcessResponse {
+    let meta = ProcessMeta {
         width: result.width(),
         height: result.height(),
-        rgba_b64,
         palette,
         color_count,
         elapsed_ms,
         unity_filename,
-    })
+    };
+    pack_binary_ipc(&meta, &[result.as_raw()])
 }
 
 #[tauri::command]
@@ -470,9 +517,15 @@ async fn process_strip_file(
         let (frames, sheet) = process_frame_list(&extracted, &cfg, false)?;
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let (palette, _) = extract_hex_palette(&sheet, 64);
+        let (cols, rows) = compute_sheet_grid(
+            frames.len(),
+            (cfg.target_width, cfg.target_height),
+            cfg.sheet_layout,
+            cfg.sheet_columns,
+        );
 
         let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
-        let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
+        let unity_filename = build_spritesheet_grid_filename(src_name, cols, rows, "spr");
 
         Ok(SheetProcessResponse {
             frames: frames
@@ -483,6 +536,8 @@ async fn process_strip_file(
                     rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
                 })
                 .collect(),
+            cols,
+            rows,
             sheet_width: sheet.width(),
             sheet_height: sheet.height(),
             sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
@@ -513,8 +568,14 @@ async fn process_frames_folder(
         let (frames, sheet) = process_folder_to_spritesheet(&p, &cfg)?;
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let (palette, _) = extract_hex_palette(&sheet, 64);
+        let (cols, rows) = compute_sheet_grid(
+            frames.len(),
+            (cfg.target_width, cfg.target_height),
+            cfg.sheet_layout,
+            cfg.sheet_columns,
+        );
         let src_name = p.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
-        let unity_filename = build_spritesheet_filename(src_name, frames.len(), "spr");
+        let unity_filename = build_spritesheet_grid_filename(src_name, cols, rows, "spr");
 
         Ok(SheetProcessResponse {
             frames: frames
@@ -525,6 +586,8 @@ async fn process_frames_folder(
                     rgba_b64: base64::engine::general_purpose::STANDARD.encode(f.as_raw()),
                 })
                 .collect(),
+            cols,
+            rows,
             sheet_width: sheet.width(),
             sheet_height: sheet.height(),
             sheet_rgba_b64: base64::engine::general_purpose::STANDARD.encode(sheet.as_raw()),
@@ -730,6 +793,18 @@ async fn get_workspace_info(
                             .map(|s| s.eq_ignore_ascii_case("png"))
                             .unwrap_or(false)
                     {
+                        let stem_low = p
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if stem_low.ends_with("_n")
+                            || stem_low.ends_with("_e")
+                            || stem_low.ends_with("_idx")
+                            || stem_low.contains("_lut_")
+                        {
+                            continue;
+                        }
                         let mtime = e
                             .metadata()
                             .and_then(|m| m.modified())
@@ -838,11 +913,11 @@ async fn load_project_file(
     let (resp, maybe_source) = tauri::async_runtime::spawn_blocking(
         move || -> Result<LoadedProjectPayload, String> {
             let norm = normalize_path(&raw_path);
-            let (proj, canvas_img, frame_imgs) = project::load_project_from_disk(&norm)?;
+            let disk = project::load_project_from_disk(&norm)?;
 
             let mut loaded_source: Option<(PathBuf, Arc<RgbaImage>)> = None;
             let mut source_meta: Option<(String, u32, u32, String)> = None;
-            if let Some(ref sp) = proj.source_path {
+            if let Some(ref sp) = disk.project.source_path {
                 let sp_path = PathBuf::from(sp);
                 if sp_path.is_file() {
                     let norm_src = normalize_path(&sp_path);
@@ -863,13 +938,7 @@ async fn load_project_file(
                 }
             }
 
-            let resp = project::build_load_response(
-                &norm,
-                proj,
-                canvas_img.as_ref(),
-                &frame_imgs,
-                source_meta,
-            )?;
+            let resp = project::build_load_response(&norm, disk, source_meta)?;
             Ok((resp, loaded_source))
         },
     )
@@ -893,58 +962,60 @@ async fn load_project_file(
     Ok(resp)
 }
 
+#[derive(Deserialize)]
+struct ParallaxSplitRequest {
+    width: u32,
+    height: u32,
+    split_ratios: Vec<f32>,
+    wave_amplitude: u32,
+}
+
 #[derive(Serialize)]
-struct ParallaxLayerPayload {
+struct ParallaxLayerMeta {
     label: String,
     speed: f32,
     width: u32,
     height: u32,
-    rgba_b64: String,
 }
 
 #[derive(Serialize)]
-struct ParallaxSplitResponse {
-    layers: Vec<ParallaxLayerPayload>,
+struct ParallaxSplitMeta {
+    layers: Vec<ParallaxLayerMeta>,
     elapsed_ms: f64,
 }
 
 #[tauri::command]
 async fn split_parallax_preview(
-    width: u32,
-    height: u32,
-    rgba_b64: String,
-    split_ratios: Vec<f32>,
-    wave_amplitude: u32,
-) -> Result<ParallaxSplitResponse, String> {
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
     let t0 = Instant::now();
-    tauri::async_runtime::spawn_blocking(move || -> Result<ParallaxSplitResponse, String> {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(rgba_b64)
-            .map_err(|e| format!("Base64 RGBA inválido: {e}"))?;
-        let img = RgbaImage::from_raw(width, height, bytes)
+    let (req, bytes) = unpack_binary_ipc::<ParallaxSplitRequest>(&request)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<tauri::ipc::Response, String> {
+        let img = RgbaImage::from_raw(req.width, req.height, bytes)
             .ok_or_else(|| "Dimensiones RGBA no coinciden para Parallax.".to_string())?;
 
-        let raw_layers = split_parallax_layers(&img, &split_ratios, wave_amplitude);
+        let raw_layers = split_parallax_layers(&img, &req.split_ratios, req.wave_amplitude);
         let count = raw_layers.len();
         let labels = default_layer_labels(count);
         let speeds = default_parallax_speeds(count);
 
-        let layers = raw_layers
-            .into_iter()
+        let layers_meta: Vec<ParallaxLayerMeta> = raw_layers
+            .iter()
             .enumerate()
-            .map(|(i, l)| ParallaxLayerPayload {
+            .map(|(i, l)| ParallaxLayerMeta {
                 label: labels.get(i).copied().unwrap_or("Capa").to_string(),
                 speed: speeds.get(i).copied().unwrap_or(0.5),
                 width: l.width(),
                 height: l.height(),
-                rgba_b64: base64::engine::general_purpose::STANDARD.encode(l.as_raw()),
             })
             .collect();
 
-        Ok(ParallaxSplitResponse {
-            layers,
+        let payloads: Vec<&[u8]> = raw_layers.iter().map(|l| l.as_raw().as_slice()).collect();
+        let meta = ParallaxSplitMeta {
+            layers: layers_meta,
             elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
-        })
+        };
+        pack_binary_ipc(&meta, &payloads)
     })
     .await
     .map_err(|e| format!("Error interno generando capas Parallax: {e}"))?
@@ -958,6 +1029,7 @@ async fn export_parallax_layers(
     width: u32,
     height: u32,
     layers_rgba_b64: Vec<String>,
+    lighting: Option<LightingConfig>,
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<Vec<String>, String> {
         let dir = PathBuf::from(&output_dir);
@@ -972,13 +1044,399 @@ async fn export_parallax_layers(
             let img = RgbaImage::from_raw(width, height, bytes)
                 .ok_or_else(|| format!("Dimensiones no coinciden en capa {i}."))?;
             let fname = build_parallax_layer_filename(&base_filename, i, tileable_x);
-            let saved = export_png(&img, &dir.join(fname))?;
+            let saved = export_png(&img, &dir.join(&fname))?;
             saved_paths.push(saved.to_string_lossy().to_string());
+
+            if let Some(ref raw_lcfg) = lighting {
+                let mut lcfg = raw_lcfg.clone();
+                lcfg.tileable_x = tileable_x;
+                if lcfg.export_normal {
+                    let nmap = generate_normal_map(&img, &lcfg);
+                    let n_name = build_secondary_map_filename(&fname, "n");
+                    let n_saved = export_png(&nmap, &dir.join(n_name))?;
+                    saved_paths.push(n_saved.to_string_lossy().to_string());
+                }
+                if lcfg.export_emission {
+                    let emap = generate_emission_map(&img, &lcfg);
+                    let e_name = build_secondary_map_filename(&fname, "e");
+                    let e_saved = export_png(&emap, &dir.join(e_name))?;
+                    saved_paths.push(e_saved.to_string_lossy().to_string());
+                }
+            }
         }
         Ok(saved_paths)
     })
     .await
     .map_err(|e| format!("Error interno exportando capas Parallax: {e}"))?
+}
+
+#[derive(Serialize)]
+struct LightingPreviewMeta {
+    width: u32,
+    height: u32,
+    suggested_emissive: Vec<String>,
+    elapsed_ms: f64,
+}
+
+#[derive(Deserialize)]
+struct LightingPreviewRequest {
+    width: u32,
+    height: u32,
+    lighting: LightingConfig,
+}
+
+#[tauri::command]
+async fn generate_lighting_preview(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let t0 = Instant::now();
+    let (req, bytes) = unpack_binary_ipc::<LightingPreviewRequest>(&request)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<tauri::ipc::Response, String> {
+        let img = RgbaImage::from_raw(req.width, req.height, bytes)
+            .ok_or_else(|| "Dimensiones RGBA no coinciden para iluminación URP.".to_string())?;
+
+        let nmap = generate_normal_map(&img, &req.lighting);
+        let emap = generate_emission_map(&img, &req.lighting);
+        let (unique, _) = extract_unique_rgb_colors(&img, 64);
+        let suggested_emissive = suggest_emissive_colors(&unique, 4)
+            .into_iter()
+            .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+            .collect();
+
+        let meta = LightingPreviewMeta {
+            width: req.width,
+            height: req.height,
+            suggested_emissive,
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        };
+        pack_binary_ipc(&meta, &[nmap.as_raw(), emap.as_raw()])
+    })
+    .await
+    .map_err(|e| format!("Error interno generando mapas URP 2D: {e}"))?
+}
+
+#[derive(Deserialize)]
+struct ExportUrpRequest {
+    output_path: Option<String>,
+    default_filename: Option<String>,
+    width: u32,
+    height: u32,
+    rgba_b64: String,
+    frame_width: Option<u32>,
+    frame_height: Option<u32>,
+    frames_rgba_b64: Option<Vec<String>>,
+    #[serde(default)]
+    sheet_cols: Option<u32>,
+    #[serde(default)]
+    sheet_rows: Option<u32>,
+    #[serde(default)]
+    export_anim_meta: bool,
+    #[serde(default)]
+    anim_fps: Option<u32>,
+    #[serde(default)]
+    anim_loop: Option<bool>,
+    #[serde(default)]
+    anim_clips: Vec<AnimationClipTag>,
+    #[serde(default)]
+    pixels_per_unit: Option<u32>,
+    #[serde(default)]
+    alignment: Option<Alignment>,
+    #[serde(default)]
+    export_godot: bool,
+    lighting: LightingConfig,
+}
+
+#[derive(Serialize)]
+struct ExportUrpResponse {
+    main_path: String,
+    normal_path: Option<String>,
+    emission_path: Option<String>,
+    anim_meta_path: Option<String>,
+    godot_paths: Vec<String>,
+}
+
+fn write_urp_bundle(out_path: &Path, req: ExportUrpRequest) -> Result<ExportUrpResponse, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&req.rgba_b64)
+        .map_err(|e| format!("Base64 inválido: {e}"))?;
+    let main_img = RgbaImage::from_raw(req.width, req.height, bytes)
+        .ok_or_else(|| "Dimensiones RGBA principales no coinciden.".to_string())?;
+    let saved_main = export_png(&main_img, out_path)?;
+
+    let parent_dir = saved_main
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let base_fname = saved_main
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("spr_sprite.png")
+        .to_string();
+
+    // Si es un Sprite Sheet con frames individuales, calcular mapas por frame antes de empaquetar
+    // en la grilla 2D exacta `(cols, rows)` para evitar sangrado de normales/bisel entre celdas contiguas.
+    let decoded_frames: Option<(u32, u32, Vec<RgbaImage>)> = match (
+        req.frame_width,
+        req.frame_height,
+        req.frames_rgba_b64.as_ref(),
+    ) {
+        (Some(fw), Some(fh), Some(list)) if !list.is_empty() && fw > 0 && fh > 0 => {
+            let mut frames = Vec::with_capacity(list.len());
+            for (idx, fb64) in list.iter().enumerate() {
+                let fbytes = base64::engine::general_purpose::STANDARD
+                    .decode(fb64)
+                    .map_err(|e| format!("Base64 inválido en frame {idx}: {e}"))?;
+                let fimg = RgbaImage::from_raw(fw, fh, fbytes)
+                    .ok_or_else(|| format!("Dimensiones no coinciden en frame {idx}."))?;
+                frames.push(fimg);
+            }
+            Some((fw, fh, frames))
+        }
+        _ => None,
+    };
+
+    let (cols, rows) = if let Some((_, _, ref frames)) = decoded_frames {
+        let c = req.sheet_cols.unwrap_or(frames.len().max(1) as u32).max(1);
+        let r = req
+            .sheet_rows
+            .unwrap_or((frames.len() as u32).div_ceil(c))
+            .max(1);
+        (c, r)
+    } else {
+        (1, 1)
+    };
+
+    let mut normal_path = None;
+    if req.lighting.export_normal {
+        let nmap = if let Some((fw, fh, ref frames)) = decoded_frames {
+            let n_frames: Vec<RgbaImage> = frames
+                .iter()
+                .map(|f| generate_normal_map(f, &req.lighting))
+                .collect();
+            pack_spritesheet_grid(&n_frames, (fw, fh), cols, rows, Alignment::BottomCenter, 0)?
+        } else {
+            generate_normal_map(&main_img, &req.lighting)
+        };
+        let n_name = build_secondary_map_filename(&base_fname, "n");
+        let saved_n = export_png(&nmap, &parent_dir.join(n_name))?;
+        normal_path = Some(saved_n.to_string_lossy().to_string());
+    }
+
+    let mut emission_path = None;
+    if req.lighting.export_emission {
+        let emap = if let Some((fw, fh, ref frames)) = decoded_frames {
+            let e_frames: Vec<RgbaImage> = frames
+                .iter()
+                .map(|f| generate_emission_map(f, &req.lighting))
+                .collect();
+            pack_spritesheet_grid(&e_frames, (fw, fh), cols, rows, Alignment::BottomCenter, 0)?
+        } else {
+            generate_emission_map(&main_img, &req.lighting)
+        };
+        let e_name = build_secondary_map_filename(&base_fname, "e");
+        let saved_e = export_png(&emap, &parent_dir.join(e_name))?;
+        emission_path = Some(saved_e.to_string_lossy().to_string());
+    }
+
+    let mut anim_meta_path = None;
+    let mut sheet_meta_opt = None;
+    if let Some((fw, fh, ref frames)) = decoded_frames {
+        let meta = build_sheet_anim_metadata(
+            &base_fname,
+            frames.len(),
+            cols,
+            rows,
+            fw,
+            fh,
+            req.pixels_per_unit.unwrap_or(64),
+            req.alignment.unwrap_or(Alignment::BottomCenter),
+            req.anim_fps.unwrap_or(8),
+            req.anim_loop.unwrap_or(true),
+            req.anim_clips,
+        );
+        if req.export_anim_meta && !req.export_godot {
+            let meta_name = build_anim_meta_filename(&base_fname);
+            let saved_meta = export_anim_metadata(&meta, &parent_dir.join(meta_name))?;
+            anim_meta_path = Some(saved_meta.to_string_lossy().to_string());
+        }
+        sheet_meta_opt = Some(meta);
+    }
+
+    let mut godot_paths = Vec::new();
+    if req.export_godot {
+        let main_imp = write_godot_import_file(&saved_main, GodotTextureKind::Sprite, None)?;
+        godot_paths.push(main_imp.to_string_lossy().to_string());
+        if let Some(ref np) = normal_path {
+            let n_imp = write_godot_import_file(Path::new(np), GodotTextureKind::NormalMap, None)?;
+            godot_paths.push(n_imp.to_string_lossy().to_string());
+        }
+        if let Some(ref ep) = emission_path {
+            let e_imp =
+                write_godot_import_file(Path::new(ep), GodotTextureKind::EmissionMask, None)?;
+            godot_paths.push(e_imp.to_string_lossy().to_string());
+        }
+        if let Some(ref meta) = sheet_meta_opt {
+            let tres = write_godot_spriteframes_tres(&saved_main, meta, None)?;
+            godot_paths.push(tres.to_string_lossy().to_string());
+        }
+    }
+
+    Ok(ExportUrpResponse {
+        main_path: saved_main.to_string_lossy().to_string(),
+        normal_path,
+        emission_path,
+        anim_meta_path,
+        godot_paths,
+    })
+}
+
+#[tauri::command]
+async fn export_urp_bundle(
+    request: ExportUrpRequest,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<ExportUrpResponse, String> {
+    let target_path = if let Some(ref explicit) = request.output_path {
+        PathBuf::from(explicit)
+    } else if let Some(ref fname) = request.default_filename {
+        let root = state
+            .lock()
+            .map_err(|_| "Estado bloqueado".to_string())?
+            .project_root
+            .clone();
+        root.join("output").join(fname)
+    } else {
+        return Err("Ruta de exportación no especificada.".to_string());
+    };
+
+    tauri::async_runtime::spawn_blocking(move || write_urp_bundle(&target_path, request))
+        .await
+        .map_err(|e| format!("Error interno exportando bundle URP: {e}"))?
+}
+
+#[derive(Deserialize)]
+struct PaletteSwapPreviewRequest {
+    width: u32,
+    height: u32,
+    variant: PaletteVariant,
+}
+
+#[derive(Serialize)]
+struct PaletteSwapPreviewMeta {
+    width: u32,
+    height: u32,
+    base_palette: Vec<String>,
+    variant_palette: Vec<String>,
+    elapsed_ms: f64,
+}
+
+#[tauri::command]
+async fn preview_palette_swap(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let t0 = Instant::now();
+    let (req, bytes) = unpack_binary_ipc::<PaletteSwapPreviewRequest>(&request)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<tauri::ipc::Response, String> {
+        let img = RgbaImage::from_raw(req.width, req.height, bytes)
+            .ok_or_else(|| "Dimensiones RGBA no coinciden para Palette Swap.".to_string())?;
+
+        let enc = encode_indexed_sprite(&img);
+        let swapped_pal = generate_variant_palette(&enc.palette, req.variant);
+        let preview_img = apply_palette_lut(&enc.indexed, &swapped_pal);
+
+        let meta = PaletteSwapPreviewMeta {
+            width: req.width,
+            height: req.height,
+            base_palette: enc
+                .palette
+                .iter()
+                .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+                .collect(),
+            variant_palette: swapped_pal
+                .iter()
+                .map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"))
+                .collect(),
+            elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        };
+        pack_binary_ipc(&meta, &[preview_img.as_raw()])
+    })
+    .await
+    .map_err(|e| format!("Error interno generando Palette Swap: {e}"))?
+}
+
+#[derive(Serialize)]
+struct PaletteSwapExportResponse {
+    indexed_path: String,
+    lut_paths: Vec<String>,
+    baked_paths: Vec<String>,
+    color_count: usize,
+}
+
+#[tauri::command]
+async fn export_palette_swap_pack(
+    output_dir: String,
+    base_filename: String,
+    width: u32,
+    height: u32,
+    rgba_b64: String,
+    variants: Vec<PaletteVariant>,
+    also_export_baked: bool,
+) -> Result<PaletteSwapExportResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<PaletteSwapExportResponse, String> {
+        let dir = PathBuf::from(&output_dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("No se pudo crear carpeta destino: {e}"))?;
+
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(rgba_b64)
+            .map_err(|e| format!("Base64 RGBA inválido: {e}"))?;
+        let img = RgbaImage::from_raw(width, height, bytes)
+            .ok_or_else(|| "Dimensiones RGBA no coinciden al exportar LUT.".to_string())?;
+
+        let enc = encode_indexed_sprite(&img);
+        let idx_name = build_indexed_filename(&base_filename);
+        let idx_saved = export_png(&enc.indexed, &dir.join(idx_name))?;
+
+        let mut lut_paths = Vec::with_capacity(variants.len() + 1);
+        let mut baked_paths = Vec::new();
+
+        // Siempre exportar LUT base (K×1 px)
+        let base_lut_img = build_lut_image(&enc.palette);
+        let base_lut_name = build_lut_filename(&base_filename, PaletteVariant::Base.suffix());
+        let base_lut_saved = export_png(&base_lut_img, &dir.join(base_lut_name))?;
+        lut_paths.push(base_lut_saved.to_string_lossy().to_string());
+
+        let stem = Path::new(&base_filename)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("spr_sprite");
+
+        for var in variants {
+            if var == PaletteVariant::Base {
+                continue;
+            }
+            let var_pal = generate_variant_palette(&enc.palette, var);
+            let var_lut_img = build_lut_image(&var_pal);
+            let var_lut_name = build_lut_filename(&base_filename, var.suffix());
+            let var_lut_saved = export_png(&var_lut_img, &dir.join(var_lut_name))?;
+            lut_paths.push(var_lut_saved.to_string_lossy().to_string());
+
+            if also_export_baked {
+                let baked_img = apply_palette_lut(&enc.indexed, &var_pal);
+                let baked_name = format!("{stem}_{}.png", var.suffix());
+                let baked_saved = export_png(&baked_img, &dir.join(baked_name))?;
+                baked_paths.push(baked_saved.to_string_lossy().to_string());
+            }
+        }
+
+        Ok(PaletteSwapExportResponse {
+            indexed_path: idx_saved.to_string_lossy().to_string(),
+            lut_paths,
+            baked_paths,
+            color_count: enc.palette.len(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Error interno exportando pack Palette Swap: {e}"))?
 }
 
 fn main() {
@@ -997,6 +1455,10 @@ fn main() {
             process_frames_folder,
             export_rgba_png,
             export_to_default_output,
+            export_urp_bundle,
+            generate_lighting_preview,
+            preview_palette_swap,
+            export_palette_swap_pack,
             list_presets,
             load_preset_file,
             save_preset_file,

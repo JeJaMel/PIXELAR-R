@@ -1,5 +1,6 @@
 //! Configuración base del pipeline de PIXELAR-R (compatible 1:1 con los presets JSON).
 
+use crate::lighting::LightingConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -68,6 +69,17 @@ pub enum BackgroundFitMode {
 }
 
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(Default)]
+pub enum SheetLayout {
+    #[default]
+    Horizontal,
+    Compact2d,
+    FixedCols,
+}
+
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PixelarConfig {
@@ -100,6 +112,17 @@ pub struct PixelarConfig {
     pub dither_mode: DitherMode,
     pub dither_strength: u8,
     pub tileable_x: bool,
+    pub seamless_x: bool,
+    pub seamless_y: bool,
+    pub seamless_blend: u8,
+
+    pub sheet_layout: SheetLayout,
+    pub sheet_columns: u32,
+    pub export_anim_meta: bool,
+    pub anim_fps: u32,
+    pub anim_loop: bool,
+
+    pub lighting: LightingConfig,
 }
 
 impl Default for PixelarConfig {
@@ -130,6 +153,15 @@ impl Default for PixelarConfig {
             dither_mode: DitherMode::None,
             dither_strength: 35,
             tileable_x: false,
+            seamless_x: false,
+            seamless_y: false,
+            seamless_blend: 20,
+            sheet_layout: SheetLayout::Horizontal,
+            sheet_columns: 4,
+            export_anim_meta: true,
+            anim_fps: 8,
+            anim_loop: true,
+            lighting: LightingConfig::default(),
         }
     }
 }

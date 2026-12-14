@@ -73,7 +73,7 @@ pub fn build_unity_filename(source_name: &str, cfg: &PixelarConfig, prefix: &str
         base.to_string()
     };
 
-    let tile_suffix = if cfg.is_background_mode && cfg.tileable_x {
+    let tile_suffix = if cfg.is_background_mode && (cfg.tileable_x || cfg.seamless_x || cfg.seamless_y) {
         "_tile"
     } else {
         ""

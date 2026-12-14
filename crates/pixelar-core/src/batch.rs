@@ -1,9 +1,12 @@
 //! Procesamiento por lotes paralelo con `rayon` (aprovecha todos los núcleos del CPU).
 
 use crate::config::PixelarConfig;
+use crate::lighting::{build_secondary_map_filename, generate_emission_map, generate_normal_map};
 use crate::pipeline::{build_unity_filename, export_png, process_image};
 use crate::spritesheet::{
-    build_spritesheet_filename, is_supported_image, natural_cmp, process_folder_to_spritesheet,
+    build_anim_meta_filename, build_sheet_anim_metadata, build_spritesheet_grid_filename,
+    compute_sheet_grid, export_anim_metadata, is_supported_image, natural_cmp,
+    pack_spritesheet_grid, process_folder_to_spritesheet,
 };
 use rayon::prelude::*;
 use std::fs;
@@ -98,7 +101,19 @@ pub fn process_batch_parallel(
                     .and_then(|img| process_image(&img.to_rgba8(), cfg))
                     .and_then(|sprite| {
                         let out_name = build_unity_filename(name, cfg, "spr");
-                        let out_path = export_png(&sprite, &output_dir.join(out_name))?;
+                        let out_path = export_png(&sprite, &output_dir.join(&out_name))?;
+                        let mut lcfg = cfg.lighting.clone();
+                        lcfg.tileable_x = cfg.is_background_mode && (cfg.tileable_x || cfg.seamless_x);
+                        if lcfg.export_normal {
+                            let nmap = generate_normal_map(&sprite, &lcfg);
+                            let n_name = build_secondary_map_filename(&out_name, "n");
+                            export_png(&nmap, &output_dir.join(n_name))?;
+                        }
+                        if lcfg.export_emission {
+                            let emap = generate_emission_map(&sprite, &lcfg);
+                            let e_name = build_secondary_map_filename(&out_name, "e");
+                            export_png(&emap, &output_dir.join(e_name))?;
+                        }
                         Ok((out_path, sprite.dimensions()))
                     });
                 match res {
@@ -123,8 +138,60 @@ pub fn process_batch_parallel(
             BatchTask::FrameFolder(dir) => {
                 let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("anim");
                 let res = process_folder_to_spritesheet(&dir, cfg).and_then(|(frames, sheet)| {
-                    let out_name = build_spritesheet_filename(name, frames.len(), "spr");
-                    let out_path = export_png(&sheet, &output_dir.join(out_name))?;
+                    let cell = (cfg.target_width, cfg.target_height);
+                    let (cols, rows) =
+                        compute_sheet_grid(frames.len(), cell, cfg.sheet_layout, cfg.sheet_columns);
+                    let out_name = build_spritesheet_grid_filename(name, cols, rows, "spr");
+                    let out_path = export_png(&sheet, &output_dir.join(&out_name))?;
+                    if cfg.lighting.export_normal {
+                        let n_frames: Vec<_> = frames
+                            .par_iter()
+                            .map(|f| generate_normal_map(f, &cfg.lighting))
+                            .collect();
+                        let n_sheet = pack_spritesheet_grid(
+                            &n_frames,
+                            cell,
+                            cols,
+                            rows,
+                            cfg.alignment,
+                            cfg.padding,
+                        )?;
+                        let n_name = build_secondary_map_filename(&out_name, "n");
+                        export_png(&n_sheet, &output_dir.join(n_name))?;
+                    }
+                    if cfg.lighting.export_emission {
+                        let e_frames: Vec<_> = frames
+                            .par_iter()
+                            .map(|f| generate_emission_map(f, &cfg.lighting))
+                            .collect();
+                        let e_sheet = pack_spritesheet_grid(
+                            &e_frames,
+                            cell,
+                            cols,
+                            rows,
+                            cfg.alignment,
+                            cfg.padding,
+                        )?;
+                        let e_name = build_secondary_map_filename(&out_name, "e");
+                        export_png(&e_sheet, &output_dir.join(e_name))?;
+                    }
+                    if cfg.export_anim_meta {
+                        let meta = build_sheet_anim_metadata(
+                            &out_name,
+                            frames.len(),
+                            cols,
+                            rows,
+                            cell.0,
+                            cell.1,
+                            cfg.pixels_per_unit,
+                            cfg.alignment,
+                            cfg.anim_fps,
+                            cfg.anim_loop,
+                            Vec::new(),
+                        );
+                        let meta_name = build_anim_meta_filename(&out_name);
+                        export_anim_metadata(&meta, &output_dir.join(meta_name))?;
+                    }
                     Ok((out_path, sheet.dimensions(), frames.len()))
                 });
                 match res {
