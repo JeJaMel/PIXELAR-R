@@ -1,168 +1,311 @@
-/* Local offline fonts & Material Symbols for PIXELAR-R */
+/* Local offline fonts, Material Symbols & Typographic Themes for PIXELAR-R */
 
-/* vietnamese */
+/* ==================== 1. PIXEL STUDIO (Silkscreen + IBM Plex) ==================== */
+
+/* Silkscreen (latin-ext) */
 @font-face {
-  font-family: 'Alata';
+  font-family: 'Silkscreen';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url(./fonts/font_01.woff2) format('woff2');
-  unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Alata';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url(./fonts/font_02.woff2) format('woff2');
+  src: url(./fonts/silkscreen-400-latin-ext.woff2) format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
-/* latin */
+/* Silkscreen (latin) */
 @font-face {
-  font-family: 'Alata';
+  font-family: 'Silkscreen';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url(./fonts/font_03.woff2) format('woff2');
+  src: url(./fonts/silkscreen-400-latin.woff2) format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-/* latin-ext */
+/* Silkscreen 700 (latin-ext) */
 @font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 400;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_04.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 400;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_05.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 500;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_04.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 500;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_05.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 600;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_04.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Instrument Sans';
-  font-style: normal;
-  font-weight: 600;
-  font-stretch: 100%;
-  font-display: swap;
-  src: url(./fonts/font_05.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Instrument Sans';
+  font-family: 'Silkscreen';
   font-style: normal;
   font-weight: 700;
-  font-stretch: 100%;
   font-display: swap;
-  src: url(./fonts/font_04.woff2) format('woff2');
+  src: url(./fonts/silkscreen-700-latin-ext.woff2) format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
-/* latin */
+/* Silkscreen 700 (latin) */
 @font-face {
-  font-family: 'Instrument Sans';
+  font-family: 'Silkscreen';
   font-style: normal;
   font-weight: 700;
-  font-stretch: 100%;
   font-display: swap;
-  src: url(./fonts/font_05.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url(./fonts/font_06.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url(./fonts/font_07.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url(./fonts/font_06.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url(./fonts/font_07.woff2) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-/* latin-ext */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url(./fonts/font_06.woff2) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-/* latin */
-@font-face {
-  font-family: 'Red Hat Mono';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url(./fonts/font_07.woff2) format('woff2');
+  src: url(./fonts/silkscreen-700-latin.woff2) format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* fallback */
+/* IBM Plex Sans (latin-ext, variable 400..700) */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-sans-400-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* IBM Plex Sans (latin, variable 400..700) */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-sans-400-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* IBM Plex Mono 400 (latin-ext) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-400-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* IBM Plex Mono 400 (latin) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-400-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* IBM Plex Mono 500 (latin-ext) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-500-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* IBM Plex Mono 500 (latin) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-500-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* IBM Plex Mono 600 (latin-ext) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* IBM Plex Mono 600 (latin) */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/ibm-plex-mono-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ==================== 2. DESKTOP PRO (Geist + Geist Mono) ==================== */
+
+/* Geist (latin-ext, variable 400..700) */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/geist-400-700-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Geist (latin, variable 400..700) */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(./fonts/geist-400-700-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Geist Mono (latin-ext, variable 400..600) */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(./fonts/geist-mono-400-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Geist Mono (latin, variable 400..600) */
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(./fonts/geist-mono-400-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ==================== 3. GAME ENGINE (Chakra Petch + Barlow + JetBrains Mono) ==================== */
+
+/* Chakra Petch 500 (latin-ext) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-500-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Chakra Petch 500 (latin) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-500-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Chakra Petch 600 (latin-ext) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Chakra Petch 600 (latin) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Chakra Petch 700 (latin-ext) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-700-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Chakra Petch 700 (latin) */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/chakra-petch-700-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Barlow 400 (latin-ext) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/barlow-400-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Barlow 400 (latin) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(./fonts/barlow-400-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Barlow 500 (latin-ext) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/barlow-500-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Barlow 500 (latin) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url(./fonts/barlow-500-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Barlow 600 (latin-ext) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/barlow-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Barlow 600 (latin) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(./fonts/barlow-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Barlow 700 (latin-ext) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/barlow-700-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* Barlow 700 (latin) */
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(./fonts/barlow-700-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* JetBrains Mono (latin-ext, variable 400..600) */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(./fonts/jetbrains-mono-400-600-latin-ext.woff2) format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+/* JetBrains Mono (latin, variable 400..600) */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url(./fonts/jetbrains-mono-400-600-latin.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ==================== MATERIAL SYMBOLS ICON FONT ==================== */
+
 @font-face {
   font-family: 'Material Symbols Outlined';
   font-style: normal;
@@ -185,5 +328,348 @@
   direction: ltr;
   -webkit-font-feature-settings: 'liga';
   -webkit-font-smoothing: antialiased;
+}
+
+/* ==================== STUDIO COLOR THEMES (DARK & LIGHT MODES) ==================== */
+
+/* 1. Esmeralda Rust (Original Dark) */
+:root,
+html[data-color-theme="emerald"] {
+  color-scheme: dark;
+  --c-surface-lowest: 13 14 18;
+  --c-surface: 18 19 23;
+  --c-surface-low: 26 27 32;
+  --c-surface-container: 31 31 36;
+  --c-surface-high: 41 42 46;
+  --c-surface-highest: 52 52 57;
+  --c-on-surface: 227 226 231;
+  --c-on-surface-variant: 187 202 191;
+  --c-outline: 134 148 138;
+  --c-outline-variant: 60 74 66;
+  --c-primary: 78 222 163;
+  --c-primary-container: 16 185 129;
+  --c-on-primary: 0 56 36;
+  --c-secondary: 255 185 95;
+  --c-error: 255 138 128;
+  --c-error-container: 147 0 10;
+  --c-on-error-container: 255 218 214;
+  --theme-cb-a: #121317;
+  --theme-cb-b: #1A1B20;
+}
+
+/* 2. Grafito Estudio (Neutral Dark — Photoshop / VS Code) */
+html[data-color-theme="graphite"] {
+  color-scheme: dark;
+  --c-surface-lowest: 17 17 19;
+  --c-surface: 24 24 27;
+  --c-surface-low: 31 31 35;
+  --c-surface-container: 38 38 43;
+  --c-surface-high: 48 48 54;
+  --c-surface-highest: 61 61 69;
+  --c-on-surface: 236 236 240;
+  --c-on-surface-variant: 178 178 189;
+  --c-outline: 128 128 140;
+  --c-outline-variant: 63 63 72;
+  --c-primary: 88 166 255;
+  --c-primary-container: 56 139 253;
+  --c-on-primary: 8 28 58;
+  --c-secondary: 242 184 75;
+  --c-error: 255 123 114;
+  --c-error-container: 140 24 28;
+  --c-on-error-container: 255 218 214;
+  --theme-cb-a: #17171A;
+  --theme-cb-b: #212125;
+}
+
+/* 3. Índigo Motor (Slate Blue Dark — Godot 4) */
+html[data-color-theme="godot"] {
+  color-scheme: dark;
+  --c-surface-lowest: 14 17 24;
+  --c-surface: 20 25 35;
+  --c-surface-low: 27 33 46;
+  --c-surface-container: 33 40 56;
+  --c-surface-high: 43 52 71;
+  --c-surface-highest: 55 66 89;
+  --c-on-surface: 226 233 245;
+  --c-on-surface-variant: 169 183 208;
+  --c-outline: 118 135 166;
+  --c-outline-variant: 54 67 92;
+  --c-primary: 71 184 255;
+  --c-primary-container: 36 156 235;
+  --c-on-primary: 6 33 56;
+  --c-secondary: 255 158 100;
+  --c-error: 255 128 138;
+  --c-error-container: 142 22 38;
+  --c-on-error-container: 255 218 222;
+  --theme-cb-a: #121721;
+  --theme-cb-b: #1A2130;
+}
+
+/* 4. Noche Arcade (Synth Obsidian Dark) */
+html[data-color-theme="arcade"] {
+  color-scheme: dark;
+  --c-surface-lowest: 15 12 22;
+  --c-surface: 21 17 30;
+  --c-surface-low: 29 24 41;
+  --c-surface-container: 37 30 52;
+  --c-surface-high: 49 40 68;
+  --c-surface-highest: 63 52 86;
+  --c-on-surface: 240 234 250;
+  --c-on-surface-variant: 192 178 216;
+  --c-outline: 140 124 168;
+  --c-outline-variant: 71 57 98;
+  --c-primary: 216 132 255;
+  --c-primary-container: 188 92 242;
+  --c-on-primary: 38 8 58;
+  --c-secondary: 76 217 240;
+  --c-error: 255 118 148;
+  --c-error-container: 145 18 54;
+  --c-on-error-container: 255 218 228;
+  --theme-cb-a: #130F1B;
+  --theme-cb-b: #1D1729;
+}
+
+/* 5. Estudio Claro (Modo Claro Neutro — Daylight Pro) */
+html[data-color-theme="light"] {
+  color-scheme: light;
+  --c-surface-lowest: 246 247 250;
+  --c-surface: 241 243 247;
+  --c-surface-low: 233 236 242;
+  --c-surface-container: 255 255 255;
+  --c-surface-high: 224 228 237;
+  --c-surface-highest: 209 215 227;
+  --c-on-surface: 22 25 32;
+  --c-on-surface-variant: 74 82 98;
+  --c-outline: 112 121 139;
+  --c-outline-variant: 201 208 221;
+  --c-primary: 13 148 104;
+  --c-primary-container: 10 122 86;
+  --c-on-primary: 255 255 255;
+  --c-secondary: 184 98 10;
+  --c-error: 208 44 44;
+  --c-error-container: 254 226 226;
+  --c-on-error-container: 127 29 29;
+  --theme-cb-a: #DFE3EB;
+  --theme-cb-b: #EEF1F6;
+}
+
+/* 6. Papel Cálido (Modo Claro Cálido — Atelier Daylight) */
+html[data-color-theme="paper"] {
+  color-scheme: light;
+  --c-surface-lowest: 241 236 226;
+  --c-surface: 245 241 233;
+  --c-surface-low: 235 229 218;
+  --c-surface-container: 252 249 243;
+  --c-surface-high: 224 217 203;
+  --c-surface-highest: 209 200 184;
+  --c-on-surface: 34 30 24;
+  --c-on-surface-variant: 89 81 69;
+  --c-outline: 128 118 103;
+  --c-outline-variant: 204 195 178;
+  --c-primary: 188 78 34;
+  --c-primary-container: 162 63 24;
+  --c-on-primary: 255 251 247;
+  --c-secondary: 24 119 102;
+  --c-error: 198 40 40;
+  --c-error-container: 253 226 221;
+  --c-on-error-container: 122 28 28;
+  --theme-cb-a: #DDD6C6;
+  --theme-cb-b: #ECE6D8;
+}
+
+/* High-contrast checkmark for dark themes (bright primary backgrounds) */
+html[data-theme-scheme="dark"] input:where([type=checkbox]):checked {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='%230b1215' viewBox='0 0 16 16'%3E%3Cpath d='M12.207 4.793a1 1 0 0 1 0 1.414l-5 5a1 1 0 0 1-1.414 0l-2-2a1 1 0 0 1 1.414-1.414L6.5 9.086l4.293-4.293a1 1 0 0 1 1.414 0'/%3E%3C/svg%3E");
+}
+
+/* ==================== TYPOGRAPHIC THEME TOKENS ==================== */
+
+:root,
+html[data-font-theme="pixel"] {
+  --font-headline: 'Silkscreen', 'IBM Plex Sans', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+html[data-font-theme="geist"] {
+  --font-headline: 'Geist', system-ui, -apple-system, sans-serif;
+  --font-body: 'Geist', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+}
+
+html[data-font-theme="engine"] {
+  --font-headline: 'Chakra Petch', 'Barlow', system-ui, sans-serif;
+  --font-body: 'Barlow', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.font-body {
+  font-family: var(--font-body) !important;
+}
+
+.font-headline {
+  font-family: var(--font-headline) !important;
+}
+
+.font-mono,
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
+}
+
+/* 1. Pixel Studio optical calibration */
+html[data-font-theme="pixel"] .font-headline,
+html:not([data-font-theme]) .font-headline {
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+html[data-font-theme="pixel"] .font-headline.text-sm,
+html:not([data-font-theme]) .font-headline.text-sm {
+  font-size: 0.8125rem;
+}
+html[data-font-theme="pixel"] .font-headline.text-base,
+html:not([data-font-theme]) .font-headline.text-base {
+  font-size: 0.9375rem;
+}
+html[data-font-theme="pixel"] .font-headline.text-xl,
+html:not([data-font-theme]) .font-headline.text-xl {
+  font-size: 1.125rem;
+}
+html[data-font-theme="pixel"] #panel-inspector h3,
+html:not([data-font-theme]) #panel-inspector h3 {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+}
+
+/* 2. Desktop Pro (Geist) optical calibration */
+html[data-font-theme="geist"] .font-headline {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* 3. Game Engine (Chakra Petch + Barlow) optical calibration */
+html[data-font-theme="engine"] .font-headline {
+  font-weight: 600;
+  letter-spacing: 0.025em;
+}
+html[data-font-theme="engine"] .font-body {
+  letter-spacing: 0.005em;
+}
+html[data-font-theme="engine"] #view-home h2,
+html[data-font-theme="engine"] #panel-inspector h3 {
+  font-family: var(--font-headline);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+/* ==================== SETTINGS MODAL, UI SCALE & CHECKERBOARD ==================== */
+
+.tool-rail-bottom-spacer {
+  margin-top: auto;
+}
+
+.settings-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgba(8, 9, 12, 0.72);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+html[data-theme-scheme="light"] .settings-modal-backdrop {
+  background-color: rgba(20, 24, 34, 0.36);
+}
+
+.settings-modal-backdrop.hidden {
+  display: none !important;
+}
+
+.settings-modal-window {
+  width: 100%;
+  max-width: 736px;
+  height: 575px;
+  max-height: calc(100vh - 32px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme-scheme="light"] .settings-modal-window {
+  box-shadow: 0 20px 56px rgba(15, 23, 42, 0.22);
+}
+
+.theme-swatch-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  display: inline-block;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+.hover-border-error:hover {
+  border-color: rgb(var(--c-error));
+}
+
+.settings-modal-grid {
+  display: grid;
+  grid-template-columns: 196px 1fr;
+}
+
+/* Live specimens inside font cards so each card previews its own typeface */
+.font-preview-pixel-head { font-family: 'Silkscreen', sans-serif; font-size: 0.75rem; letter-spacing: -0.02em; }
+.font-preview-pixel-body { font-family: 'IBM Plex Sans', sans-serif; }
+.font-preview-pixel-mono { font-family: 'IBM Plex Mono', monospace; }
+
+.font-preview-geist-head { font-family: 'Geist', sans-serif; font-weight: 600; letter-spacing: -0.015em; }
+.font-preview-geist-body { font-family: 'Geist', sans-serif; }
+.font-preview-geist-mono { font-family: 'Geist Mono', monospace; }
+
+.font-preview-engine-head { font-family: 'Chakra Petch', sans-serif; font-weight: 600; letter-spacing: 0.03em; }
+.font-preview-engine-body { font-family: 'Barlow', sans-serif; }
+.font-preview-engine-mono { font-family: 'JetBrains Mono', monospace; }
+
+/* UI Text Density / Scale */
+html[data-ui-scale="compact"] { font-size: 15.2px; }
+html[data-ui-scale="normal"] { font-size: 16px; }
+html[data-ui-scale="comfortable"] { font-size: 16.8px; }
+
+/* Transparency Checkerboard Themes (Photoshop-style + Auto Theme Adaptation) */
+:root,
+html[data-cb-theme="auto"] {
+  --cb-a: var(--theme-cb-a, #121317);
+  --cb-b: var(--theme-cb-b, #1A1B20);
+}
+html[data-cb-theme="dark"] {
+  --cb-a: #121317;
+  --cb-b: #1A1B20;
+}
+html[data-cb-theme="neutral"] {
+  --cb-a: #23252C;
+  --cb-b: #2F323B;
+}
+html[data-cb-theme="light"] {
+  --cb-a: #BCC0C8;
+  --cb-b: #D5D8DF;
+}
+
+:root,
+html[data-cb-size="md"] {
+  --cb-size: 20px;
+  --cb-half: 10px;
+}
+html[data-cb-size="sm"] {
+  --cb-size: 12px;
+  --cb-half: 6px;
+}
+html[data-cb-size="lg"] {
+  --cb-size: 32px;
+  --cb-half: 16px;
 }
 

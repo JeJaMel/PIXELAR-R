@@ -94,13 +94,13 @@ Download prebuilt 100% offline binaries from **[pixelar.jejamel.com](https://pix
 
 | Package | Description | Size |
 |---|---|---:|
-| **`PIXELAR-R_0.1.0_x64-setup.exe`** | Recommended Windows NSIS installer with custom branding, presets, palettes, and Unity/Godot shaders | **4.61 MB** |
-| **`PIXELAR-R_0.1.0_x64_portable.zip`** | No-install portable bundle containing `pixelar-r.exe`, headless CLI `pixelar.exe`, presets, palettes, and engine scripts | **6.67 MB** |
-| **`PIXELAR-R_0.1.0_x64_en-US.msi`** | Standard Windows MSI installer package | **6.56 MB** |
+| **`PIXELAR-R_0.1.1_x64-setup.exe`** | Recommended Windows NSIS installer with custom branding, presets, palettes, and Unity/Godot shaders | **4.97 MB** |
+| **`PIXELAR-R_0.1.1_x64_portable.zip`** | No-install portable bundle containing `pixelar-r.exe`, headless CLI `pixelar.exe`, presets, palettes, and engine scripts | **7.02 MB** |
+| **`PIXELAR-R_0.1.1_x64_en-US.msi`** | Standard Windows MSI installer package | **6.92 MB** |
 
 Verify download integrity in PowerShell:
 ```powershell
-Get-FileHash .\PIXELAR-R_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\PIXELAR-R_0.1.1_x64-setup.exe -Algorithm SHA256
 ```
 
 > **Note on Windows SmartScreen**: PIXELAR-R is a free, open-source indie project without a paid commercial EV code-signing certificate. If Windows SmartScreen displays a prompt on a newly published build, verify the SHA-256 hash against the Release notes and click **More info → Run anyway**.

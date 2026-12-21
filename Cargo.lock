@@ -2484,7 +2484,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pixelar-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "pixelar-core",
@@ -2492,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "pixelar-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "rayon",
@@ -2502,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "pixelar-r"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "image",
