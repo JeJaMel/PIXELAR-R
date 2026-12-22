@@ -617,6 +617,262 @@ html[data-theme-scheme="light"] .settings-modal-window {
   border-color: rgb(var(--c-error));
 }
 
+/* ==================== VISTA JUEGO (INTERACTIVE 2D GAME TESTBENCH) ==================== */
+
+.readability-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  background-color: rgba(8, 9, 12, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+html[data-theme-scheme="light"] .readability-backdrop {
+  background-color: rgba(20, 24, 34, 0.36);
+}
+
+.readability-backdrop.hidden {
+  display: none !important;
+}
+
+.readability-pip {
+  position: fixed;
+  width: 440px;
+  min-width: 290px;
+  max-width: calc(100vw - 16px);
+  z-index: 40;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.48);
+  user-select: none;
+}
+
+html[data-theme-scheme="light"] .readability-pip {
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.20);
+}
+
+.readability-pip.is-resizing {
+  box-shadow: 0 0 0 1.5px rgb(var(--c-primary) / 0.75), 0 20px 56px rgba(0, 0, 0, 0.58);
+}
+
+.readability-pip.is-expanded {
+  position: fixed !important;
+  left: 50% !important;
+  top: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%);
+  width: min(920px, calc(100vw - 40px)) !important;
+  max-width: none;
+  z-index: 50;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
+}
+
+.readability-pip.is-compact .readability-mode-label {
+  display: none;
+}
+
+.readability-pip.is-compact .readability-scale-slider {
+  width: 40px;
+}
+
+.readability-drag-handle {
+  cursor: grab;
+  padding-bottom: 0.375rem;
+}
+
+.readability-drag-handle:active {
+  cursor: grabbing;
+}
+
+.readability-pip.is-expanded .readability-drag-handle {
+  cursor: default;
+}
+
+/* 8-Way Free Window Resize Handles */
+.readability-resize-handle {
+  position: absolute;
+  z-index: 12;
+  touch-action: none;
+}
+.readability-resize-handle.is-n  { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.readability-resize-handle.is-s  { bottom: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.readability-resize-handle.is-e  { right: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.readability-resize-handle.is-w  { left: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.readability-resize-handle.is-nw { top: -5px; left: -5px; width: 14px; height: 14px; cursor: nwse-resize; z-index: 14; }
+.readability-resize-handle.is-ne { top: -5px; right: -5px; width: 14px; height: 14px; cursor: nesw-resize; z-index: 14; }
+.readability-resize-handle.is-sw { bottom: -5px; left: -5px; width: 14px; height: 14px; cursor: nesw-resize; z-index: 14; }
+.readability-resize-handle.is-se { bottom: -5px; right: -5px; width: 16px; height: 16px; cursor: nwse-resize; z-index: 14; }
+
+.readability-footer {
+  padding-right: 16px;
+}
+
+.readability-resize-grip {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 13px;
+  height: 13px;
+  z-index: 15;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+  background-image: linear-gradient(
+    -45deg,
+    transparent 0 22%,
+    rgb(var(--c-primary) / 0.85) 22% 32%,
+    transparent 32% 48%,
+    rgb(var(--c-outline) / 0.85) 48% 58%,
+    transparent 58% 74%,
+    rgb(var(--c-outline) / 0.65) 74% 84%,
+    transparent 84%
+  );
+  border-radius: 0 0 4px 0;
+}
+
+.readability-resize-grip:hover,
+.readability-pip.is-resizing .readability-resize-grip {
+  opacity: 1;
+}
+
+.readability-viewport-wrap {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+}
+
+.readability-scale-slider {
+  width: 58px;
+  height: 12px;
+  margin: 0 2px;
+  cursor: ew-resize;
+}
+
+.readability-crt-overlay {
+  position: absolute;
+  inset: 0;
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, 0.24) 2px,
+      rgba(0, 0, 0, 0.24) 4px
+    ),
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 58%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+.readability-toast {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(10, 12, 18, 0.84);
+  color: #4edea3;
+  border: 1px solid rgba(78, 222, 163, 0.35);
+  z-index: 8;
+  white-space: nowrap;
+}
+
+.readability-resize-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(10, 12, 18, 0.86);
+  color: #e3e2e7;
+  border: 1px solid rgb(var(--c-primary) / 0.55);
+  z-index: 9;
+}
+
+/* Interactive On-Canvas Keyboard Keycap Overlay */
+.readability-wasd-hud {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  z-index: 7;
+  opacity: 0.90;
+}
+
+.readability-wasd-hud.hidden {
+  display: none !important;
+}
+
+.rwasd-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 19px);
+  grid-template-rows: repeat(2, 17px);
+  gap: 2px;
+}
+
+.rwasd-actions-grid {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  grid-template-rows: repeat(2, 17px);
+  gap: 2px 3px;
+}
+
+.rwasd-key {
+  min-width: 19px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(10, 12, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-bottom-width: 2px;
+  color: #e3e6ee;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.08s ease, color 0.08s ease, border-color 0.08s ease, transform 0.08s ease;
+}
+
+.rwasd-key.is-action {
+  justify-content: flex-start;
+  padding: 0 5px;
+  font-size: 8.5px;
+}
+
+.rwasd-sub {
+  font-family: var(--font-body);
+  font-size: 8.5px;
+  font-weight: 500;
+  color: rgba(214, 218, 228, 0.72);
+}
+
+.rwasd-key:hover {
+  border-color: rgb(var(--c-primary) / 0.65);
+}
+
+.rwasd-key.is-active,
+.rwasd-key:active {
+  background: rgb(var(--c-primary));
+  border-color: rgb(var(--c-primary));
+  color: rgb(var(--c-on-primary));
+  transform: translateY(1px);
+}
+
+.rwasd-key.is-active .rwasd-sub,
+.rwasd-key:active .rwasd-sub {
+  color: rgb(var(--c-on-primary) / 0.85);
+}
+
+.readability-pip.is-compact .rwasd-sub {
+  display: none;
+}
+
 .settings-modal-grid {
   display: grid;
   grid-template-columns: 196px 1fr;

@@ -395,8 +395,9 @@
         </div>
 
         <div class="flex items-center gap-3">
-          <button id="btn-toggle-readability" type="button" title="Vista In-Game Readability (1x/2x/3x sobre fondos de juego + silueta)" class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-on-surface transition-colors">
-            Vista Juego
+          <button id="btn-toggle-readability" type="button" title="Abrir Vista Juego: banco de pruebas jugable 2D (biomas, física, silueta, valores, hitbox y contraste)" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-on-surface transition-colors">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="4"></rect><path d="M6 12h4"></path><path d="M8 10v4"></path><circle cx="15.5" cy="11" r="1"></circle><circle cx="17.5" cy="13" r="1"></circle></svg>
+            <span>Vista Juego</span>
           </button>
 
           <label class="flex items-center gap-2 cursor-pointer">
@@ -487,25 +488,120 @@
             </p>
           </div>
 
-          <!-- Floating In-Game Readability PiP (1x/2x/3x Game Mockup + Silhouette Test) -->
-          <div id="readability-pip" class="hidden rounded-md bg-surface-container-low border border-outline-variant p-2 flex flex-col gap-1.5" style="position:absolute; right:12px; bottom:12px; width:246px; z-index:20;">
-            <div class="flex items-center justify-between gap-1">
-              <span class="text-[10px] font-semibold text-on-surface">VISTA IN-GAME</span>
-              <div class="flex items-center gap-1">
-                <button data-rscale="1" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">1×</button>
-                <button data-rscale="2" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">2×</button>
-                <button data-rscale="3" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant font-mono text-[10px]">3×</button>
-                <button id="btn-readability-silhouette" type="button" title="Test de silueta pura (comprueba legibilidad de forma)" class="px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Silueta</button>
-                <button id="btn-close-readability" type="button" class="px-1 text-xs text-on-surface-variant hover:text-on-surface">✕</button>
+          <!-- Interactive 2D Game Testbench & Readability Studio (Draggable, Free-Resizable PiP + Theater Mode) -->
+          <div id="readability-backdrop" class="readability-backdrop hidden"></div>
+          <div id="readability-pip" class="readability-pip hidden rounded-lg bg-surface-container-low border border-outline-variant p-2.5 flex flex-col gap-2">
+            <!-- 8-Way Interactive Window Resize Handles (Edges + Corners) -->
+            <div class="readability-resize-handle is-n" data-rresize="n" title="Arrastra para cambiar tamaño"></div>
+            <div class="readability-resize-handle is-s" data-rresize="s" title="Arrastra para cambiar tamaño"></div>
+            <div class="readability-resize-handle is-e" data-rresize="e" title="Arrastra para cambiar tamaño"></div>
+            <div class="readability-resize-handle is-w" data-rresize="w" title="Arrastra para cambiar tamaño"></div>
+            <div class="readability-resize-handle is-nw" data-rresize="nw" title="Arrastra esquina para expandir o reducir"></div>
+            <div class="readability-resize-handle is-ne" data-rresize="ne" title="Arrastra esquina para expandir o reducir"></div>
+            <div class="readability-resize-handle is-sw" data-rresize="sw" title="Arrastra esquina para expandir o reducir"></div>
+            <div class="readability-resize-handle is-se" data-rresize="se" title="Arrastra para expandir o reducir (doble clic: restaurar tamaño)"></div>
+
+            <!-- Draggable Top Bar -->
+            <div id="readability-drag-handle" class="readability-drag-handle flex items-center justify-between gap-1.5 pb-1.5 border-b border-outline-variant">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-primary shrink-0" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="4"></rect><path d="M6 12h4"></path><path d="M8 10v4"></path><circle cx="15.5" cy="11" r="1"></circle><circle cx="17.5" cy="13" r="1"></circle></svg>
+                <span class="font-headline text-[11px] text-on-surface tracking-wide shrink-0">VISTA JUEGO</span>
+                <span id="lbl-readability-mode" class="readability-mode-label font-mono text-[10px] text-primary truncate">WASD listo • 60 FPS</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button id="btn-readability-play" type="button" title="Modo Jugable: WASD / Flechas para moverte, Espacio doble salto, S agachar/bajar, Shift dash, Q ataque, F golpe" class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold text-on-surface hover:border-primary transition-colors">▶ Jugar</button>
+                <button id="btn-readability-patrol" type="button" title="Caminata y salto automático continuo mientras sigues editando píxeles" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-semibold text-on-surface-variant hover:text-on-surface transition-colors">Patrullar</button>
+                <button id="btn-readability-attack" type="button" title="Simula un tajo de ataque pixel-art [Tecla Q]" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-semibold text-primary hover:border-primary transition-colors">Ataque</button>
+                <button id="btn-readability-hit" type="button" title="Simula un impacto de combate (flash blanco + empuje + daño -12) [Tecla F]" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-semibold text-secondary hover:border-secondary transition-colors">Golpe</button>
+                <button id="btn-readability-snap" type="button" title="Guardar captura PNG nítida (3× = 960×540) de la Vista Juego" class="w-6 h-5 rounded bg-surface-container-lowest border border-outline-variant text-[11px] text-on-surface-variant hover:text-primary hover:border-primary flex items-center justify-center transition-colors">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                </button>
+                <button id="btn-readability-expand" type="button" title="Expandir a Teatro / Volver a flotante (doble clic en barra)" class="w-6 h-5 rounded bg-surface-container-lowest border border-outline-variant text-[11px] text-on-surface-variant hover:text-primary hover:border-primary flex items-center justify-center transition-colors">⤢</button>
+                <button id="btn-close-readability" type="button" title="Cerrar Vista Juego" class="w-6 h-5 rounded bg-surface-container-lowest border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors">✕</button>
               </div>
             </div>
-            <canvas id="readability-canvas" width="228" height="128" class="w-full rounded-sm border border-outline-variant pixelated block"></canvas>
-            <div class="grid grid-cols-4 gap-1">
-              <button data-rscene="day" type="button" class="rscene-btn py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold">Día</button>
-              <button data-rscene="forest" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Bosque</button>
-              <button data-rscene="dungeon" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Noche</button>
-              <button data-rscene="desert" type="button" class="rscene-btn py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]">Arena</button>
+
+            <!-- 16:9 Crisp Pixel Viewport -->
+            <div id="readability-viewport-wrap" class="readability-viewport-wrap relative rounded border border-outline-variant overflow-hidden bg-surface-container-lowest">
+              <canvas id="readability-canvas" width="320" height="180" class="w-full h-full pixelated block cursor-pointer"></canvas>
+              <div id="readability-crt-overlay" class="readability-crt-overlay hidden pointer-events-none"></div>
+              <div id="readability-toast" class="readability-toast hidden font-mono text-[10px] pointer-events-none"></div>
+              <div id="readability-resize-badge" class="readability-resize-badge hidden font-mono text-[10px] pointer-events-none">420 × 356 px</div>
+
+              <!-- Live Interactive Keyboard-Style WASD & Actions Overlay -->
+              <div id="readability-wasd-hud" class="readability-wasd-hud hidden" aria-label="Controles de teclado interactivos">
+                <div class="rwasd-grid">
+                  <span></span>
+                  <button type="button" class="rwasd-key" data-rkey="up" title="Arriba / Saltar (W)">W</button>
+                  <span></span>
+                  <button type="button" class="rwasd-key" data-rkey="left" title="Izquierda (A)">A</button>
+                  <button type="button" class="rwasd-key" data-rkey="down" title="Abajo / Agachar / Bajar plataforma (S)">S</button>
+                  <button type="button" class="rwasd-key" data-rkey="right" title="Derecha (D)">D</button>
+                </div>
+                <div class="rwasd-actions-grid">
+                  <button type="button" class="rwasd-key is-action" data-rkey="dash" title="Dash / Correr (Shift)"><span>SHIFT</span><span class="rwasd-sub">Dash</span></button>
+                  <button type="button" class="rwasd-key is-action" data-rkey="attack" title="Ataque / Tajo (Q)"><span>Q</span><span class="rwasd-sub">Ataque</span></button>
+                  <button type="button" class="rwasd-key is-action" data-rkey="esc" title="Salir del modo jugable (Esc)"><span>ESC</span><span class="rwasd-sub">Salir</span></button>
+                  <button type="button" class="rwasd-key is-action" data-rkey="jump" title="Saltar / Doble salto (Espacio)"><span>ESP</span><span class="rwasd-sub">Salto</span></button>
+                  <button type="button" class="rwasd-key is-action" data-rkey="hit" title="Simular golpe recibido (F)"><span>F</span><span class="rwasd-sub">Golpe</span></button>
+                </div>
+              </div>
             </div>
+
+            <!-- 5 Procedural Pixel Biomes + Custom Game Screenshot -->
+            <div class="grid grid-cols-6 gap-1">
+              <button data-rscene="day" type="button" title="Pradera diurna 16-bit con parallax y nubes" class="rscene-btn py-1 rounded bg-primary text-on-primary text-[10px] font-semibold transition-colors">Día</button>
+              <button data-rscene="forest" type="button" title="Bosque crepuscular con luciérnagas animadas" class="rscene-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px] font-semibold hover:text-on-surface transition-colors">Bosque</button>
+              <button data-rscene="dungeon" type="button" title="Mazmorra oscura con antorchas dinámicas" class="rscene-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px] font-semibold hover:text-on-surface transition-colors">Mazmorra</button>
+              <button data-rscene="desert" type="button" title="Desierto cálido de alto brillo y dunas" class="rscene-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px] font-semibold hover:text-on-surface transition-colors">Arena</button>
+              <button data-rscene="snow" type="button" title="Tundra nevada brillante (test extremo de reflejos claros)" class="rscene-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px] font-semibold hover:text-on-surface transition-colors">Nieve</button>
+              <button id="btn-readability-custom-bg" data-rscene="custom" type="button" title="Carga una captura PNG/JPG de tu propio nivel de Unity o Godot como fondo" class="rscene-btn py-1 rounded bg-surface-container-lowest text-on-surface-variant text-[10px] font-semibold hover:text-primary transition-colors">Mi Fondo</button>
+              <input id="input-readability-bg" type="file" accept="image/*" class="hidden">
+            </div>
+
+            <!-- Game Mode + Continuous Scale + Visual Inspection Mode Row -->
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <!-- Physics Mode: Platformer vs Top-Down RPG (8-Way WASD) -->
+              <div class="inline-flex items-center p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5" title="Modo de físicas y cámara del escenario">
+                <button data-rgmode="platformer" type="button" title="Vista lateral 2D: A/D mover, W/Espacio doble salto, S agacharse o bajar de plataformas" class="rgmode-btn px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold">Plat</button>
+                <button data-rgmode="topdown" type="button" title="Vista Cenital RPG 8 direcciones: W/A/S/D libre en todo el mapa" class="rgmode-btn px-1.5 py-0.5 rounded text-on-surface-variant text-[10px] font-semibold">RPG</button>
+              </div>
+
+              <!-- Scale Presets + Smooth Drag/Slider Scale -->
+              <div class="inline-flex items-center p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5" title="Escala del sprite (también puedes arrastrar las esquinas del sprite o usar la rueda del ratón)">
+                <button data-rscale="auto" type="button" class="rscale-btn px-1.5 py-0.5 rounded bg-primary text-on-primary font-mono text-[10px] font-bold">Auto</button>
+                <button data-rscale="1" type="button" class="rscale-btn px-1 py-0.5 rounded text-on-surface-variant font-mono text-[10px]">1×</button>
+                <button data-rscale="2" type="button" class="rscale-btn px-1 py-0.5 rounded text-on-surface-variant font-mono text-[10px]">2×</button>
+                <button data-rscale="3" type="button" class="rscale-btn px-1 py-0.5 rounded text-on-surface-variant font-mono text-[10px]">3×</button>
+                <input id="rng-readability-scale" type="range" min="40" max="500" step="5" value="200" title="Arrastra para agrandar o achicar el sprite libremente" class="readability-scale-slider accent-primary">
+                <span id="lbl-readability-scale" class="font-mono text-[10px] text-primary px-1">Auto</span>
+              </div>
+
+              <!-- Inspection Mode -->
+              <div class="inline-flex items-center p-0.5 rounded bg-surface-container-lowest border border-outline-variant gap-0.5" title="Modo de inspección artística en tiempo real">
+                <button data-rinspect="normal" type="button" class="rinspect-btn px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold">Color</button>
+                <button data-rinspect="silhouette" type="button" title="Test de silueta pura: comprueba si la pose se entiende al instante" class="rinspect-btn px-1.5 py-0.5 rounded text-on-surface-variant text-[10px] font-semibold">Silueta</button>
+                <button data-rinspect="values" type="button" title="Escala de grises perceptual: verifica separación de valores figura-fondo" class="rinspect-btn px-1.5 py-0.5 rounded text-on-surface-variant text-[10px] font-semibold">Valores</button>
+                <button data-rinspect="light" type="button" title="Linterna / Luz 2D interactiva: mueve el cursor sobre el escenario para iluminar tu sprite" class="rinspect-btn px-1.5 py-0.5 rounded text-on-surface-variant text-[10px] font-semibold">Luz 2D</button>
+              </div>
+            </div>
+
+            <!-- Overlays + Speed + Live Readability Telemetry Footer -->
+            <div class="readability-footer flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-outline-variant">
+              <div class="inline-flex items-center gap-1">
+                <button id="btn-readability-hud" type="button" title="Simular HUD de juego 2D (HP, MP, minimapa)" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-mono text-on-surface-variant hover:text-on-surface transition-colors">HUD</button>
+                <button id="btn-readability-hitbox" type="button" title="Mostrar Hitbox AABB real de píxeles opacos, pivote Unity/Godot y regla 1 unidad PPU" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-mono text-on-surface-variant hover:text-on-surface transition-colors">Hitbox</button>
+                <button id="btn-readability-crt" type="button" title="Filtro retro CRT (scanlines y viñeta suave)" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-mono text-on-surface-variant hover:text-on-surface transition-colors">CRT</button>
+                <button id="btn-readability-speed" type="button" title="Velocidad de simulación / cámara lenta (1× → 0.5× → 0.25× → 1.5×)" class="px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-mono text-on-surface-variant hover:text-primary transition-colors">⏱ 1×</button>
+              </div>
+              <div class="inline-flex items-center gap-2 font-mono text-[10px] min-w-0">
+                <span id="lbl-readability-bounds" class="text-outline truncate">—</span>
+                <span id="lbl-readability-contrast" class="text-primary font-semibold shrink-0">Contraste —</span>
+              </div>
+            </div>
+
+            <!-- Visible Diagonal Corner Resize Grip (SE) -->
+            <div id="readability-resize-grip" class="readability-resize-grip" data-rresize="se" title="Arrastra para expandir o reducir la ventana (doble clic: restaurar tamaño)"></div>
           </div>
         </div>
       </div>

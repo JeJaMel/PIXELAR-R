@@ -114,9 +114,72 @@ const state = {
   mirrorY: false,
   readability: {
     open: false,
-    scale: 2,
-    scene: 'day', // 'day' | 'forest' | 'dungeon' | 'desert'
-    silhouette: false,
+    expanded: false,
+    gameMode: 'platformer', // 'platformer' | 'topdown'
+    scale: 'auto', // 'auto' | number (0.4 .. 5.0)
+    timeScale: 1, // 1 | 0.5 | 0.25 | 1.5
+    scene: 'day', // 'day' | 'forest' | 'dungeon' | 'desert' | 'snow' | 'custom'
+    inspect: 'normal', // 'normal' | 'silhouette' | 'values' | 'light'
+    showHud: false,
+    showHitbox: false,
+    showCrt: false,
+    playable: false,
+    patrol: false,
+    customBgImg: null,
+    customBgUrl: null,
+    rafId: null,
+    lastTs: 0,
+    time: 0,
+    cameraX: 0,
+    cameraY: 0,
+    playerX: 160,
+    playerY: 142,
+    vx: 0,
+    vy: 0,
+    facing: 1,
+    grounded: true,
+    crouching: false,
+    coyoteTimer: 0,
+    jumpsLeft: 2,
+    jumpHeldPrev: false,
+    dropThroughTimer: 0,
+    dashTimer: 0,
+    dashCooldown: 0,
+    dashDirX: 1,
+    dashDirY: 0,
+    attackTimer: 0,
+    attackDirX: 1,
+    attackDirY: 0,
+    hopZ: 0,
+    hopVz: 0,
+    patrolDir: 1,
+    patrolJumpCd: 2.0,
+    hitTimer: 0,
+    shakeTimer: 0,
+    hp: 84,
+    lightX: 160,
+    lightY: 74,
+    lightHovering: false,
+    keys: { left: false, right: false, up: false, down: false, jump: false, dash: false, attack: false, hit: false },
+    particles: [],
+    dmgPopups: [],
+    afterimages: [],
+    animAccum: 0,
+    sheetFrameIdx: 0,
+    metricsRef: null,
+    metricsVersion: 0,
+    opaqueBounds: null,
+    spriteAvgLum: 0.5,
+    contrastThrottle: 0,
+    spriteRect: null,
+    hoverSprite: false,
+    hoverCorner: null,
+    spriteDragMode: null, // null | 'move' | 'scale'
+    toastText: '',
+    toastTimer: 0,
+    panelWidth: null,
+    panelLeft: null,
+    panelTop: null,
   },
   primaryColor: '#100e18',
   secondaryColor: '#ffffff',
@@ -691,86 +754,1385 @@ function redraw(viewportOnly = false) {
   }
 
   if (state.readability.open) {
+    if (!viewportOnly) {
+      state.readability.metricsRef = null;
+      state.readability.contrastThrottle = 0;
+    }
     renderReadabilityPreview();
+  }
+}
+
+const readSpriteCanvas = document.createElement('canvas');
+const readSpriteCtx = readSpriteCanvas.getContext('2d');
+const readFlashCanvas = document.createElement('canvas');
+const readFlashCtx = readFlashCanvas.getContext('2d');
+let readFlashBuf = null;
+
+const GAME_W = 320;
+const GAME_H = 180;
+const GAME_GROUND_Y = 142;
+const GAME_PLATFORMS = [
+  { x: 42, y: 106, w: 66 },
+  { x: 208, y: 88, w: 68 },
+];
+
+function computeSpriteMetrics(rgba, w, h) {
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+  let lumSum = 0;
+  let count = 0;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const i = row + x * 4;
+      if (rgba[i + 3] > 10) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        const r = rgba[i] / 255;
+        const g = rgba[i + 1] / 255;
+        const b = rgba[i + 2] / 255;
+        lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        count++;
+      }
+    }
+  }
+  const bounds = maxX >= minX
+    ? { minX, minY, maxX, maxY, w: maxX - minX + 1, h: maxY - minY + 1 }
+    : null;
+  return { bounds, avgLum: count > 0 ? lumSum / count : 0.5, opaqueCount: count };
+}
+
+function getEffectiveReadabilityScale() {
+  const r = state.readability;
+  if (r.scale !== 'auto') {
+    const n = Number(r.scale);
+    return Number.isFinite(n) ? Math.max(0.4, Math.min(5.0, n)) : 2;
+  }
+  if (!state.rgba || state.imgW === 0 || state.imgH === 0) return 2;
+  const maxDim = Math.max(state.imgW, state.imgH);
+  if (maxDim <= 24) return 3;
+  if (maxDim <= 48) return 2;
+  if (maxDim <= 96) return 1;
+  return Math.max(0.5, Math.min(1, 96 / maxDim));
+}
+
+function showReadabilityToast(text, duration = 1.35) {
+  const r = state.readability;
+  r.toastText = text;
+  r.toastTimer = duration;
+  const el = $('readability-toast');
+  if (el) {
+    el.textContent = text;
+    el.classList.remove('hidden');
+  }
+}
+
+function syncWasdKeycapUi() {
+  const keys = state.readability.keys;
+  document.querySelectorAll('.rwasd-key').forEach((btn) => {
+    const k = btn.dataset.rkey;
+    const active = k in keys ? !!keys[k] : false;
+    btn.classList.toggle('is-active', active);
+  });
+}
+
+function spawnDustBurst(x, y, count = 5, color = '245, 242, 232') {
+  const r = state.readability;
+  for (let i = 0; i < count; i++) {
+    r.particles.push({
+      x: x + (Math.random() - 0.5) * 10,
+      y: y - 1,
+      vx: (Math.random() - 0.5) * 40,
+      vy: -12 - Math.random() * 26,
+      life: 0.26 + Math.random() * 0.22,
+      maxLife: 0.48,
+      size: Math.random() > 0.5 ? 2 : 1,
+      color,
+    });
+  }
+}
+
+function triggerReadabilityDash() {
+  const r = state.readability;
+  if (r.dashCooldown > 0) return;
+  let dx = 0;
+  let dy = 0;
+  if (r.keys.left) dx -= 1;
+  if (r.keys.right) dx += 1;
+  if (r.gameMode === 'topdown') {
+    if (r.keys.up) dy -= 1;
+    if (r.keys.down) dy += 1;
+  }
+  if (dx === 0 && dy === 0) dx = r.facing || 1;
+  const len = Math.hypot(dx, dy) || 1;
+  r.dashDirX = dx / len;
+  r.dashDirY = dy / len;
+  if (dx !== 0) r.facing = dx > 0 ? 1 : -1;
+  r.dashTimer = 0.16;
+  r.dashCooldown = 0.42;
+  r.vx = r.dashDirX * 195;
+  if (r.gameMode === 'topdown') {
+    r.vy = r.dashDirY * 195;
+  } else {
+    r.vy = Math.min(0, r.vy * 0.25);
+  }
+  spawnDustBurst(r.playerX, r.playerY, 7, '140, 245, 205');
+}
+
+function triggerReadabilityAttack() {
+  const r = state.readability;
+  r.attackTimer = 0.22;
+  let dx = r.facing || 1;
+  let dy = 0;
+  if (r.gameMode === 'topdown') {
+    const kx = (r.keys.right ? 1 : 0) - (r.keys.left ? 1 : 0);
+    const ky = (r.keys.down ? 1 : 0) - (r.keys.up ? 1 : 0);
+    if (kx !== 0 || ky !== 0) {
+      const len = Math.hypot(kx, ky) || 1;
+      dx = kx / len;
+      dy = ky / len;
+    }
+  }
+  r.attackDirX = dx;
+  r.attackDirY = dy;
+  r.shakeTimer = Math.max(r.shakeTimer, 0.08);
+  const sx = r.playerX + dx * 18;
+  const sy = (r.gameMode === 'topdown' ? r.playerY - 12 - r.hopZ : r.playerY - 14) + dy * 14;
+  spawnDustBurst(sx, sy, 6, '255, 224, 128');
+}
+
+function triggerReadabilityHit() {
+  const r = state.readability;
+  r.hitTimer = 0.34;
+  r.shakeTimer = 0.22;
+  r.vx = -r.facing * 58;
+  if (r.gameMode === 'topdown') {
+    r.hopVz = 88;
+  } else {
+    r.vy = Math.min(r.vy, -82);
+    r.grounded = false;
+  }
+  r.hp = r.hp <= 12 ? 100 : r.hp - 12;
+  const dmg = 10 + Math.floor(Math.random() * 9);
+  r.dmgPopups.push({
+    x: r.playerX + (Math.random() - 0.5) * 10,
+    y: r.playerY - 34,
+    vy: -28,
+    text: `-${dmg}`,
+    life: 0.85,
+  });
+  spawnDustBurst(r.playerX, r.playerY, 7, '255, 145, 145');
+}
+
+function drawProceduralHero(rctx, cx, footY, facing, time, moving, grounded) {
+  rctx.save();
+  rctx.translate(Math.round(cx), Math.round(footY));
+  rctx.scale(facing, 1);
+  const bob = grounded ? (moving ? Math.abs(Math.sin(time * 14)) * -2 : Math.round(Math.sin(time * 3.5) * 0.6)) : -1;
+  const legSwing = moving && grounded ? Math.round(Math.sin(time * 14) * 2) : 0;
+
+  // Cape
+  rctx.fillStyle = '#c83e4d';
+  const capeWave = Math.round(Math.sin(time * (moving ? 14 : 4)) * 1.5);
+  rctx.fillRect(-7 - capeWave, -15 + bob, 4, 9);
+  rctx.fillRect(-5, -16 + bob, 3, 7);
+
+  // Legs
+  rctx.fillStyle = '#24293d';
+  rctx.fillRect(-3 + legSwing, -5, 2, 5);
+  rctx.fillRect(1 - legSwing, -5, 2, 5);
+
+  // Torso armor
+  rctx.fillStyle = '#3b4d70';
+  rctx.fillRect(-4, -13 + bob, 8, 8);
+  rctx.fillStyle = '#7ea6e0';
+  rctx.fillRect(-3, -12 + bob, 6, 3);
+  rctx.fillStyle = '#ffb95f';
+  rctx.fillRect(-4, -7 + bob, 8, 1);
+
+  // Head & helmet
+  rctx.fillStyle = '#e8c49e';
+  rctx.fillRect(-3, -19 + bob, 6, 6);
+  rctx.fillStyle = '#536d99';
+  rctx.fillRect(-4, -21 + bob, 8, 3);
+  rctx.fillStyle = '#141824';
+  rctx.fillRect(1, -17 + bob, 1, 2);
+
+  // Tiny sword
+  rctx.fillStyle = '#dce6f5';
+  rctx.fillRect(4, -14 + bob, 2, 7);
+  rctx.fillStyle = '#ffb95f';
+  rctx.fillRect(3, -8 + bob, 4, 1);
+  rctx.restore();
+}
+
+function drawBiomeWorld(rctx, scene, time, camX) {
+  const w = GAME_W;
+  const h = GAME_H;
+  const gY = GAME_GROUND_Y;
+  const wrap = (v, period) => ((v % period) + period) % period;
+
+  if (scene === 'custom' && state.readability.customBgImg) {
+    const img = state.readability.customBgImg;
+    const scale = Math.max(w / img.width, h / img.height);
+    const dw = Math.round(img.width * scale);
+    const dh = Math.round(img.height * scale);
+    const ox = Math.round((w - dw) / 2);
+    const oy = Math.round((h - dh) / 2);
+    rctx.drawImage(img, ox, oy, dw, dh);
+    // Subtle ground platform line so player feet feel grounded on any screenshot
+    rctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    rctx.fillRect(0, gY, w, 1);
+    return;
+  }
+
+  if (scene === 'day') {
+    // 4-band pixel sky
+    rctx.fillStyle = '#3f82cc'; rctx.fillRect(0, 0, w, 30);
+    rctx.fillStyle = '#5ca6e3'; rctx.fillRect(0, 30, w, 36);
+    rctx.fillStyle = '#85c4f0'; rctx.fillRect(0, 66, w, 38);
+    rctx.fillStyle = '#b5e1fa'; rctx.fillRect(0, 104, w, gY - 104);
+    // Pixel sun
+    rctx.fillStyle = 'rgba(255, 232, 148, 0.35)';
+    rctx.fillRect(256, 14, 24, 24);
+    rctx.fillStyle = '#fff3b8';
+    rctx.fillRect(260, 18, 16, 16);
+    // Drifting pixel clouds (parallax 0.12)
+    const cloudShift = Math.floor(time * 5 + camX * 0.12);
+    rctx.fillStyle = '#eef8ff';
+    for (let i = 0; i < 4; i++) {
+      const cx = wrap(i * 92 - cloudShift, w + 48) - 24;
+      const cy = 18 + (i % 2) * 16;
+      rctx.fillRect(cx, cy + 4, 28, 6);
+      rctx.fillRect(cx + 6, cy, 16, 5);
+      rctx.fillStyle = '#cfe7f7';
+      rctx.fillRect(cx + 2, cy + 9, 24, 2);
+      rctx.fillStyle = '#eef8ff';
+    }
+    // Distant mountains (parallax 0.22)
+    const mShift = Math.floor(camX * 0.22);
+    for (let i = -1; i < 6; i++) {
+      const mx = i * 76 - wrap(mShift, 76);
+      for (let step = 0; step < 34; step += 2) {
+        rctx.fillStyle = step < 9 ? '#e3f0fa' : '#6584ab';
+        rctx.fillRect(mx + 38 - step, gY - 62 + step * 1.4, step * 2, 3);
+      }
+    }
+    // Midground hills (parallax 0.45)
+    const hShift = Math.floor(camX * 0.45);
+    for (let i = -1; i < 7; i++) {
+      const hx = i * 64 - wrap(hShift, 64);
+      rctx.fillStyle = '#3d7f5b';
+      rctx.fillRect(hx + 6, gY - 24, 52, 24);
+      rctx.fillStyle = '#4f9c69';
+      rctx.fillRect(hx + 12, gY - 28, 40, 8);
+    }
+    // Foreground tiled ground
+    const gShift = wrap(Math.floor(camX), 16);
+    rctx.fillStyle = '#7ae063'; rctx.fillRect(0, gY, w, 3);
+    rctx.fillStyle = '#4fb048'; rctx.fillRect(0, gY + 3, w, 4);
+    rctx.fillStyle = '#337539'; rctx.fillRect(0, gY + 7, w, 2);
+    rctx.fillStyle = '#6c4b34'; rctx.fillRect(0, gY + 9, w, h - gY - 9);
+    for (let tx = -gShift; tx < w; tx += 16) {
+      rctx.fillStyle = '#553927';
+      rctx.fillRect(tx + 2, gY + 13, 10, 6);
+      rctx.fillRect(tx + 9, gY + 23, 8, 6);
+      rctx.fillStyle = '#825d42';
+      rctx.fillRect(tx + 3, gY + 13, 8, 1);
+      // Little swaying pixel flowers
+      if ((Math.floor((tx + Math.floor(camX)) / 16) & 3) === 1) {
+        const sway = Math.round(Math.sin(time * 3 + tx) * 0.6);
+        rctx.fillStyle = '#357a3c'; rctx.fillRect(tx + 6, gY - 4, 1, 4);
+        rctx.fillStyle = '#ffe169'; rctx.fillRect(tx + 5 + sway, gY - 6, 3, 2);
+      }
+    }
+  } else if (scene === 'forest') {
+    rctx.fillStyle = '#0d1e20'; rctx.fillRect(0, 0, w, 45);
+    rctx.fillStyle = '#152e2d'; rctx.fillRect(0, 45, w, 50);
+    rctx.fillStyle = '#1d3e38'; rctx.fillRect(0, 95, w, gY - 95);
+    // Subtle sunbeams
+    rctx.fillStyle = 'rgba(130, 224, 175, 0.06)';
+    for (let b = 0; b < 3; b++) {
+      const bx = wrap(40 + b * 110 - Math.floor(camX * 0.15), w + 60) - 30;
+      rctx.beginPath();
+      rctx.moveTo(bx, 0); rctx.lineTo(bx + 26, 0);
+      rctx.lineTo(bx - 18, gY); rctx.lineTo(bx - 42, gY);
+      rctx.closePath(); rctx.fill();
+    }
+    // Far trees (parallax 0.25)
+    const fShift = wrap(Math.floor(camX * 0.25), 48);
+    rctx.fillStyle = '#102422';
+    for (let tx = -fShift; tx < w + 48; tx += 48) {
+      rctx.fillRect(tx + 10, 12, 10, gY - 12);
+      rctx.fillRect(tx, 0, 30, 26);
+    }
+    // Midground trees (parallax 0.55)
+    const mShift = wrap(Math.floor(camX * 0.55), 68);
+    for (let tx = -mShift; tx < w + 68; tx += 68) {
+      rctx.fillStyle = '#19352f';
+      rctx.fillRect(tx + 18, 22, 16, gY - 22);
+      rctx.fillStyle = '#234a3d';
+      rctx.fillRect(tx + 4, 8, 44, 24);
+      rctx.fillStyle = '#2f6349';
+      rctx.fillRect(tx + 10, 2, 32, 14);
+    }
+    // Mossy ground
+    const gShift = wrap(Math.floor(camX), 16);
+    rctx.fillStyle = '#5da854'; rctx.fillRect(0, gY, w, 3);
+    rctx.fillStyle = '#386e3c'; rctx.fillRect(0, gY + 3, w, 4);
+    rctx.fillStyle = '#26201c'; rctx.fillRect(0, gY + 7, w, h - gY - 7);
+    for (let tx = -gShift; tx < w; tx += 16) {
+      rctx.fillStyle = '#362d27';
+      rctx.fillRect(tx + 3, gY + 12, 9, 5);
+      rctx.fillRect(tx + 1, gY + 22, 11, 6);
+    }
+    // Animated glowing fireflies
+    for (let f = 0; f < 14; f++) {
+      const fx = wrap(f * 29 + Math.sin(time * 0.9 + f * 1.7) * 14 - camX * 0.7, w);
+      const fy = 36 + ((f * 37) % 92) + Math.cos(time * 1.6 + f) * 7;
+      const glow = 0.35 + 0.65 * Math.abs(Math.sin(time * 2.5 + f * 1.3));
+      rctx.fillStyle = `rgba(210, 255, 112, ${(glow * 0.35).toFixed(2)})`;
+      rctx.fillRect(Math.round(fx) - 1, Math.round(fy) - 1, 4, 4);
+      rctx.fillStyle = `rgba(235, 255, 165, ${glow.toFixed(2)})`;
+      rctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+    }
+  } else if (scene === 'dungeon') {
+    rctx.fillStyle = '#0e1019'; rctx.fillRect(0, 0, w, gY);
+    const bShift = wrap(Math.floor(camX * 0.6), 28);
+    for (let by = 6; by < gY; by += 14) {
+      const rowOff = ((by / 14) & 1) * 14;
+      for (let bx = -bShift - rowOff; bx < w + 28; bx += 28) {
+        rctx.fillStyle = '#181b2a';
+        rctx.fillRect(bx, by, 25, 11);
+        rctx.fillStyle = '#212539';
+        rctx.fillRect(bx, by, 25, 2);
+      }
+    }
+    // Hanging chains & flickering wall torches
+    const tShift = wrap(Math.floor(camX * 0.6), 106);
+    for (let tx = 52 - tShift; tx < w + 60; tx += 106) {
+      // Chain
+      rctx.fillStyle = '#333852';
+      for (let cy = 0; cy < 48; cy += 5) rctx.fillRect(tx - 24, cy, 2, 3);
+      // Warm torch radial glow
+      const flicker = Math.sin(time * 16 + tx) * 2 + Math.cos(time * 23 + tx) * 1.5;
+      const grad = rctx.createRadialGradient(tx, 68, 2, tx, 68, 42 + flicker);
+      grad.addColorStop(0, 'rgba(255, 185, 80, 0.34)');
+      grad.addColorStop(0.55, 'rgba(255, 110, 40, 0.12)');
+      grad.addColorStop(1, 'rgba(255, 90, 30, 0)');
+      rctx.fillStyle = grad;
+      rctx.fillRect(tx - 48, 20, 96, 96);
+      // Bracket & animated pixel flame
+      rctx.fillStyle = '#4e392a'; rctx.fillRect(tx - 1, 70, 3, 10);
+      rctx.fillStyle = '#62688a'; rctx.fillRect(tx - 3, 73, 7, 2);
+      const fh = 5 + Math.round(Math.abs(Math.sin(time * 15 + tx)) * 3);
+      rctx.fillStyle = '#ff6a2b'; rctx.fillRect(tx - 2, 70 - fh, 5, fh);
+      rctx.fillStyle = '#ffcf48'; rctx.fillRect(tx - 1, 70 - fh + 2, 3, Math.max(2, fh - 2));
+      rctx.fillStyle = '#fff8c9'; rctx.fillRect(tx, 68, 1, 2);
+    }
+    // Stone floor
+    const gShift = wrap(Math.floor(camX), 20);
+    rctx.fillStyle = '#4b5170'; rctx.fillRect(0, gY, w, 3);
+    rctx.fillStyle = '#2d3147'; rctx.fillRect(0, gY + 3, w, h - gY - 3);
+    for (let tx = -gShift; tx < w; tx += 20) {
+      rctx.fillStyle = '#191c2b';
+      rctx.fillRect(tx, gY + 3, 1, h - gY - 3);
+      rctx.fillStyle = '#3a3f5c';
+      rctx.fillRect(tx + 2, gY + 6, 15, 2);
+    }
+  } else if (scene === 'desert') {
+    rctx.fillStyle = '#d47842'; rctx.fillRect(0, 0, w, 34);
+    rctx.fillStyle = '#eb9f5b'; rctx.fillRect(0, 34, w, 38);
+    rctx.fillStyle = '#f8c87e'; rctx.fillRect(0, 72, w, 40);
+    rctx.fillStyle = '#fde4aa'; rctx.fillRect(0, 112, w, gY - 112);
+    // Blazing pixel sun
+    rctx.fillStyle = '#fff8d6'; rctx.fillRect(52, 18, 18, 18);
+    // Pyramids (parallax 0.2)
+    const pShift = wrap(Math.floor(camX * 0.2), 140);
+    for (let i = -1; i < 4; i++) {
+      const px = i * 140 - pShift + 30;
+      for (let s = 0; s < 38; s += 2) {
+        rctx.fillStyle = '#cc814b';
+        rctx.fillRect(px + 38 - s, gY - 52 + s * 1.1, s, 3);
+        rctx.fillStyle = '#ad6536';
+        rctx.fillRect(px + 38, gY - 52 + s * 1.1, s, 3);
+      }
+    }
+    // Rolling dunes (parallax 0.45)
+    const dShift = wrap(Math.floor(camX * 0.45), 96);
+    for (let i = -1; i < 5; i++) {
+      const dx = i * 96 - dShift;
+      rctx.fillStyle = '#dea45d';
+      rctx.fillRect(dx + 8, gY - 18, 80, 18);
+      rctx.fillStyle = '#f2be74';
+      rctx.fillRect(dx + 16, gY - 22, 56, 6);
+    }
+    // Golden sand floor
+    const gShift = wrap(Math.floor(camX), 18);
+    rctx.fillStyle = '#fae09b'; rctx.fillRect(0, gY, w, 4);
+    rctx.fillStyle = '#e0b065'; rctx.fillRect(0, gY + 4, w, 8);
+    rctx.fillStyle = '#bf8745'; rctx.fillRect(0, gY + 12, w, h - gY - 12);
+    for (let tx = -gShift; tx < w; tx += 18) {
+      rctx.fillStyle = '#f5cc7d'; rctx.fillRect(tx + 3, gY + 7, 10, 2);
+      rctx.fillStyle = '#a36f33'; rctx.fillRect(tx + 6, gY + 18, 8, 3);
+    }
+    // Wind dust specks
+    rctx.fillStyle = 'rgba(255, 245, 210, 0.55)';
+    for (let s = 0; s < 12; s++) {
+      const sx = wrap(s * 31 - Math.floor(time * 42 + camX * 0.9), w);
+      const sy = 50 + ((s * 23) % 88);
+      rctx.fillRect(sx, sy, 3, 1);
+    }
+  } else {
+    // Snow / Tundra (extreme high-brightness contrast stress test)
+    rctx.fillStyle = '#7bb0e0'; rctx.fillRect(0, 0, w, 36);
+    rctx.fillStyle = '#a9d1f2'; rctx.fillRect(0, 36, w, 44);
+    rctx.fillStyle = '#d7ecfc'; rctx.fillRect(0, 80, w, gY - 80);
+    // Glacier peaks (parallax 0.2)
+    const pShift = wrap(Math.floor(camX * 0.2), 84);
+    for (let i = -1; i < 6; i++) {
+      const mx = i * 84 - pShift;
+      for (let s = 0; s < 34; s += 2) {
+        rctx.fillStyle = '#f4f9ff';
+        rctx.fillRect(mx + 42 - s, gY - 56 + s * 1.3, s, 3);
+        rctx.fillStyle = '#b9d4ea';
+        rctx.fillRect(mx + 42, gY - 56 + s * 1.3, s, 3);
+      }
+    }
+    // Snow ground
+    const gShift = wrap(Math.floor(camX), 20);
+    rctx.fillStyle = '#ffffff'; rctx.fillRect(0, gY, w, 5);
+    rctx.fillStyle = '#dcebf7'; rctx.fillRect(0, gY + 5, w, 8);
+    rctx.fillStyle = '#b1cde3'; rctx.fillRect(0, gY + 13, w, h - gY - 13);
+    for (let tx = -gShift; tx < w; tx += 20) {
+      rctx.fillStyle = '#eef6fc'; rctx.fillRect(tx + 2, gY + 7, 12, 2);
+      rctx.fillStyle = '#97b7d1'; rctx.fillRect(tx + 6, gY + 18, 9, 3);
+    }
+    // Falling snowflakes
+    rctx.fillStyle = '#ffffff';
+    for (let s = 0; s < 26; s++) {
+      const sx = wrap(s * 19 + Math.sin(time * 1.4 + s) * 8 - camX * 0.6, w);
+      const sy = wrap(s * 17 + time * (16 + (s % 4) * 5), gY + 10);
+      rctx.fillRect(Math.round(sx), Math.round(sy), s % 3 === 0 ? 2 : 1, s % 3 === 0 ? 2 : 1);
+    }
+  }
+
+  // Draw climbable pixel platforms (style matches active biome)
+  const platColors = {
+    day:     { top: '#7ae063', body: '#6c4b34', edge: '#462f20' },
+    forest:  { top: '#5da854', body: '#303b36', edge: '#1b2420' },
+    dungeon: { top: '#586085', body: '#2d3147', edge: '#181a29' },
+    desert:  { top: '#fae09b', body: '#c48947', edge: '#8f5d28' },
+    snow:    { top: '#ffffff', body: '#aac6dc', edge: '#7c9eb8' },
+  }[scene] || { top: '#7ae063', body: '#6c4b34', edge: '#462f20' };
+
+  const pOff = wrap(Math.floor(camX), GAME_W);
+  for (const plat of GAME_PLATFORMS) {
+    for (const rep of [-GAME_W, 0, GAME_W]) {
+      const px = plat.x - pOff + rep;
+      if (px + plat.w < -4 || px > w + 4) continue;
+      rctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      rctx.fillRect(px + 2, plat.y + 8, plat.w, 2);
+      rctx.fillStyle = platColors.body;
+      rctx.fillRect(px, plat.y + 2, plat.w, 6);
+      rctx.fillStyle = platColors.top;
+      rctx.fillRect(px - 1, plat.y, plat.w + 2, 3);
+      rctx.fillStyle = platColors.edge;
+      rctx.fillRect(px, plat.y + 7, plat.w, 1);
+    }
+  }
+}
+
+function drawPixelHudOverlay(rctx, r) {
+  // Top-left HP / MP bar
+  rctx.fillStyle = 'rgba(10, 12, 18, 0.78)';
+  rctx.fillRect(6, 6, 86, 23);
+  rctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  rctx.lineWidth = 1;
+  rctx.strokeRect(6.5, 6.5, 85, 22);
+
+  // Pixel heart icon
+  rctx.fillStyle = '#ff4d6d';
+  rctx.fillRect(10, 10, 2, 2); rctx.fillRect(14, 10, 2, 2);
+  rctx.fillRect(9, 12, 8, 2); rctx.fillRect(10, 14, 6, 2); rctx.fillRect(12, 16, 2, 1);
+
+  // HP fill bar
+  rctx.fillStyle = '#241822';
+  rctx.fillRect(20, 10, 66, 6);
+  const hpW = Math.max(0, Math.round((r.hp / 100) * 64));
+  rctx.fillStyle = r.hp > 35 ? '#4edea3' : '#ff5a5f';
+  rctx.fillRect(21, 11, hpW, 4);
+
+  // MP fill bar
+  rctx.fillStyle = '#182130';
+  rctx.fillRect(20, 19, 54, 5);
+  rctx.fillStyle = '#58a6ff';
+  rctx.fillRect(21, 20, 38, 3);
+
+  // Top-right mini radar map
+  rctx.fillStyle = 'rgba(10, 12, 18, 0.75)';
+  rctx.fillRect(GAME_W - 58, 6, 52, 22);
+  rctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  rctx.strokeRect(GAME_W - 57.5, 6.5, 51, 21);
+  // Ground & platform blips
+  rctx.fillStyle = 'rgba(180, 195, 210, 0.45)';
+  rctx.fillRect(GAME_W - 55, 23, 46, 2);
+  rctx.fillRect(GAME_W - 48, 17, 10, 1);
+  rctx.fillRect(GAME_W - 24, 14, 10, 1);
+  // Live player radar dot
+  const rx = GAME_W - 55 + Math.round(((((r.playerX % GAME_W) + GAME_W) % GAME_W) / GAME_W) * 44);
+  const ry = 8 + Math.round((r.playerY / GAME_H) * 16);
+  rctx.fillStyle = '#ffb95f';
+  rctx.fillRect(rx, ry, 3, 3);
+}
+
+function drawHitboxAndPivotOverlay(rctx, sx, sy, dw, dh, scale, bounds) {
+  // 1. Full sprite frame (cyan dashed)
+  rctx.save();
+  rctx.strokeStyle = 'rgba(88, 166, 255, 0.65)';
+  rctx.lineWidth = 1;
+  rctx.setLineDash([2, 2]);
+  rctx.strokeRect(sx + 0.5, sy + 0.5, dw - 1, dh - 1);
+  rctx.setLineDash([]);
+
+  // 2. Tight opaque AABB collider box (bright emerald)
+  if (bounds) {
+    const bx = Math.round(sx + bounds.minX * scale);
+    const by = Math.round(sy + bounds.minY * scale);
+    const bw = Math.max(2, Math.round(bounds.w * scale));
+    const bh = Math.max(2, Math.round(bounds.h * scale));
+    rctx.strokeStyle = '#4edea3';
+    rctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+  }
+
+  // 3. Unity / Godot Pivot crosshair (amber)
+  const pivX = Math.round(sx + dw / 2);
+  const pivY = state.cfg.alignment === 'center' ? Math.round(sy + dh / 2) : Math.round(sy + dh);
+  rctx.strokeStyle = '#ffb95f';
+  rctx.beginPath();
+  rctx.moveTo(pivX - 5, pivY + 0.5); rctx.lineTo(pivX + 6, pivY + 0.5);
+  rctx.moveTo(pivX + 0.5, pivY - 5); rctx.lineTo(pivX + 0.5, pivY + 6);
+  rctx.stroke();
+
+  // 4. 1 Unity Unit (PPU) scale ruler at bottom-left
+  const ppu = Number(state.cfg.pixels_per_unit) || 64;
+  const unitPx = Math.max(8, Math.round(ppu * scale));
+  const rx = 8;
+  const ry = GAME_H - 10;
+  rctx.fillStyle = 'rgba(10, 12, 18, 0.72)';
+  rctx.fillRect(rx - 2, ry - 8, Math.min(unitPx + 42, 140), 14);
+  rctx.strokeStyle = '#4edea3';
+  rctx.beginPath();
+  rctx.moveTo(rx, ry); rctx.lineTo(rx + Math.min(unitPx, 92), ry);
+  rctx.moveTo(rx + 0.5, ry - 3); rctx.lineTo(rx + 0.5, ry + 3);
+  rctx.moveTo(rx + Math.min(unitPx, 92) - 0.5, ry - 3); rctx.lineTo(rx + Math.min(unitPx, 92) - 0.5, ry + 3);
+  rctx.stroke();
+  rctx.fillStyle = '#e3e2e7';
+  rctx.font = '8px monospace';
+  rctx.fillText(`1u (${ppu}px)`, rx + Math.min(unitPx, 92) + 4, ry + 3);
+  rctx.restore();
+}
+
+function drawTopDownWorld(rctx, scene, time, camX, camY) {
+  const w = GAME_W;
+  const h = GAME_H;
+  const wrap = (v, period) => ((v % period) + period) % period;
+
+  if (scene === 'custom' && state.readability.customBgImg) {
+    const img = state.readability.customBgImg;
+    const scale = Math.max(w / img.width, h / img.height);
+    const dw = Math.max(1, Math.round(img.width * scale));
+    const dh = Math.max(1, Math.round(img.height * scale));
+    const ox = -wrap(Math.floor(camX * 0.65), dw);
+    const oy = -wrap(Math.floor(camY * 0.65), dh);
+    for (let x = ox; x < w; x += dw) {
+      for (let y = oy; y < h; y += dh) {
+        rctx.drawImage(img, x, y, dw, dh);
+      }
+    }
+    return;
+  }
+
+  const palettes = {
+    day:     { base: '#4ea052', alt: '#47944b', path: '#cfa97a', pathEdge: '#a88156', propDark: '#265c36', propMid: '#377d46', propHi: '#6bc462', accent: '#ffe169' },
+    forest:  { base: '#1c3b34', alt: '#17332d', path: '#3b332b', pathEdge: '#27211c', propDark: '#0e211e', propMid: '#1f4a3c', propHi: '#397355', accent: '#d2ff70' },
+    dungeon: { base: '#1a1d2c', alt: '#202437', path: '#2e334a', pathEdge: '#11131f', propDark: '#0d0f18', propMid: '#383e5c', propHi: '#565e85', accent: '#ff9e3d' },
+    desert:  { base: '#e5b86e', alt: '#dca95d', path: '#f5d48e', pathEdge: '#bf8c47', propDark: '#7a5228', propMid: '#4c8c4a', propHi: '#6eb863', accent: '#fff4c2' },
+    snow:    { base: '#dcecf8', alt: '#d0e4f4', path: '#eef7ff', pathEdge: '#a4c2da', propDark: '#5b829e', propMid: '#3a6a66', propHi: '#56948a', accent: '#ffffff' },
+  };
+  const pal = palettes[scene] || palettes.day;
+  const tile = 16;
+  const offX = wrap(Math.floor(camX), tile);
+  const offY = wrap(Math.floor(camY), tile);
+  const startTX = Math.floor(camX / tile);
+  const startTY = Math.floor(camY / tile);
+
+  // Base tiled ground + crossroads cobblestone/dirt paths
+  for (let ty = -1; ty <= Math.ceil(h / tile) + 1; ty++) {
+    const worldTY = startTY + ty;
+    const py = ty * tile - offY;
+    for (let tx = -1; tx <= Math.ceil(w / tile) + 1; tx++) {
+      const worldTX = startTX + tx;
+      const px = tx * tile - offX;
+      const hash = ((worldTX * 73856093) ^ (worldTY * 19349663)) >>> 0;
+      const isHPath = wrap(worldTY, 12) === 5 || wrap(worldTY, 12) === 6;
+      const isVPath = wrap(worldTX, 16) === 7 || wrap(worldTX, 16) === 8;
+
+      if (isHPath || isVPath) {
+        rctx.fillStyle = pal.path;
+        rctx.fillRect(px, py, tile, tile);
+        if ((hash & 3) === 0) {
+          rctx.fillStyle = pal.pathEdge;
+          rctx.fillRect(px + (hash % 9) + 2, py + ((hash >> 3) % 9) + 2, 4, 2);
+        }
+      } else {
+        rctx.fillStyle = ((worldTX + worldTY) & 1) === 0 ? pal.base : pal.alt;
+        rctx.fillRect(px, py, tile, tile);
+        if (scene === 'dungeon') {
+          rctx.fillStyle = pal.pathEdge;
+          rctx.fillRect(px, py, tile, 1);
+          rctx.fillRect(px, py, 1, tile);
+        } else if ((hash % 7) === 0) {
+          // Tiny grass tuft / pebble / ice glint
+          rctx.fillStyle = pal.propHi;
+          rctx.fillRect(px + 4, py + 8, 2, 3);
+          rctx.fillRect(px + 7, py + 9, 2, 2);
+        } else if ((hash % 19) === 2) {
+          // Flowers / embers / sparkles
+          const sway = Math.round(Math.sin(time * 3 + hash) * 0.6);
+          rctx.fillStyle = pal.accent;
+          rctx.fillRect(px + 6 + sway, py + 6, 2, 2);
+        }
+      }
+
+      // Scattered top-down trees / pillars / cacti (avoiding crossroads paths)
+      if (!isHPath && !isVPath && (hash % 23) === 0) {
+        rctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        rctx.fillRect(px + 2, py + 11, 12, 4);
+        if (scene === 'dungeon') {
+          // Stone brazier with flickering torch flame
+          rctx.fillStyle = pal.propDark; rctx.fillRect(px + 3, py + 3, 10, 10);
+          rctx.fillStyle = pal.propMid;  rctx.fillRect(px + 4, py + 2, 8, 9);
+          const fh = 3 + Math.round(Math.abs(Math.sin(time * 14 + hash)) * 2);
+          rctx.fillStyle = '#ff6a2b'; rctx.fillRect(px + 6, py + 6 - fh, 4, fh);
+          rctx.fillStyle = '#ffe58f'; rctx.fillRect(px + 7, py + 5 - fh + 1, 2, Math.max(1, fh - 1));
+        } else if (scene === 'desert') {
+          // Top-down cactus & shadow
+          rctx.fillStyle = pal.propMid; rctx.fillRect(px + 6, py + 3, 4, 10);
+          rctx.fillRect(px + 3, py + 6, 3, 3); rctx.fillRect(px + 10, py + 5, 3, 3);
+          rctx.fillStyle = pal.propHi; rctx.fillRect(px + 7, py + 3, 2, 8);
+        } else {
+          // Bush / pine canopy
+          rctx.fillStyle = pal.propDark; rctx.fillRect(px + 2, py + 4, 12, 9);
+          rctx.fillStyle = pal.propMid;  rctx.fillRect(px + 3, py + 2, 10, 9);
+          rctx.fillStyle = pal.propHi;   rctx.fillRect(px + 5, py + 3, 6, 4);
+        }
+      }
+    }
+  }
+
+  // Ambient drifting particles for Forest / Desert / Snow
+  if (scene === 'forest') {
+    for (let f = 0; f < 14; f++) {
+      const fx = wrap(f * 31 + Math.sin(time * 0.9 + f * 1.7) * 14 - camX * 0.85, w);
+      const fy = wrap(f * 27 + Math.cos(time * 1.3 + f) * 10 - camY * 0.85, h);
+      const glow = 0.35 + 0.65 * Math.abs(Math.sin(time * 2.5 + f));
+      rctx.fillStyle = `rgba(215, 255, 128, ${glow.toFixed(2)})`;
+      rctx.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+    }
+  } else if (scene === 'snow') {
+    rctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    for (let s = 0; s < 22; s++) {
+      const sx = wrap(s * 19 + Math.sin(time * 1.2 + s) * 8 - camX * 0.7, w);
+      const sy = wrap(s * 17 + time * (15 + (s % 4) * 5) - camY * 0.7, h);
+      rctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
+    }
+  } else if (scene === 'desert') {
+    rctx.fillStyle = 'rgba(255, 245, 210, 0.45)';
+    for (let s = 0; s < 10; s++) {
+      const sx = wrap(s * 37 - Math.floor(time * 40 + camX * 0.8), w);
+      const sy = wrap(s * 23 - Math.floor(camY * 0.8), h);
+      rctx.fillRect(sx, sy, 3, 1);
+    }
+  }
+}
+
+function drawSlashArcVfx(rctx, r) {
+  if (r.attackTimer <= 0) return;
+  const t = 1 - r.attackTimer / 0.22; // 0 -> 1
+  const cx = Math.round(r.playerX + r.attackDirX * (10 + t * 10));
+  const cy = Math.round((r.gameMode === 'topdown' ? r.playerY - 12 - r.hopZ : r.playerY - 16) + r.attackDirY * (10 + t * 10));
+  const baseAng = Math.atan2(r.attackDirY, r.attackDirX);
+  rctx.save();
+  rctx.translate(cx, cy);
+  rctx.rotate(baseAng);
+  const alpha = Math.max(0, 1 - t * 0.9);
+  rctx.strokeStyle = `rgba(255, 246, 196, ${alpha.toFixed(2)})`;
+  rctx.lineWidth = 3;
+  rctx.beginPath();
+  rctx.arc(-4, 0, 14 + t * 5, -1.15 + t * 0.4, 1.15 - t * 0.15);
+  rctx.stroke();
+  rctx.strokeStyle = `rgba(78, 222, 163, ${(alpha * 0.85).toFixed(2)})`;
+  rctx.lineWidth = 1.5;
+  rctx.beginPath();
+  rctx.arc(-2, 0, 17 + t * 5, -0.95 + t * 0.3, 0.95 - t * 0.1);
+  rctx.stroke();
+  rctx.restore();
+}
+
+function drawSpriteResizeGizmo(rctx, rect, activeCorner) {
+  if (!rect) return;
+  const { sx, sy, dw, dh } = rect;
+  rctx.save();
+  rctx.strokeStyle = 'rgba(78, 222, 163, 0.55)';
+  rctx.lineWidth = 1;
+  rctx.setLineDash([3, 2]);
+  rctx.strokeRect(sx - 1.5, sy - 1.5, dw + 3, dh + 3);
+  rctx.setLineDash([]);
+
+  const corners = [
+    { id: 'nw', x: sx - 2, y: sy - 2 },
+    { id: 'ne', x: sx + dw + 2, y: sy - 2 },
+    { id: 'sw', x: sx - 2, y: sy + dh + 2 },
+    { id: 'se', x: sx + dw + 2, y: sy + dh + 2 },
+  ];
+  for (const c of corners) {
+    const hot = activeCorner === c.id;
+    rctx.fillStyle = hot ? '#ffb95f' : '#4edea3';
+    rctx.fillRect(Math.round(c.x) - 2, Math.round(c.y) - 2, 5, 5);
+    rctx.strokeStyle = '#0d1016';
+    rctx.strokeRect(Math.round(c.x) - 2.5, Math.round(c.y) - 2.5, 6, 6);
+  }
+  rctx.restore();
+}
+
+function stepReadabilitySimulation(rawDt) {
+  const r = state.readability;
+  if (r.toastTimer > 0) {
+    r.toastTimer = Math.max(0, r.toastTimer - rawDt);
+    if (r.toastTimer === 0) $('readability-toast')?.classList.add('hidden');
+  }
+
+  const dt = rawDt * (r.timeScale || 1);
+  r.time += dt;
+  if (r.hitTimer > 0) r.hitTimer = Math.max(0, r.hitTimer - dt);
+  if (r.shakeTimer > 0) r.shakeTimer = Math.max(0, r.shakeTimer - dt);
+  if (r.dropThroughTimer > 0) r.dropThroughTimer = Math.max(0, r.dropThroughTimer - dt);
+  if (r.dashTimer > 0) r.dashTimer = Math.max(0, r.dashTimer - dt);
+  if (r.dashCooldown > 0) r.dashCooldown = Math.max(0, r.dashCooldown - dt);
+  if (r.attackTimer > 0) r.attackTimer = Math.max(0, r.attackTimer - dt);
+
+  // Fade dash ghost afterimages
+  for (let i = r.afterimages.length - 1; i >= 0; i--) {
+    r.afterimages[i].life -= dt;
+    if (r.afterimages[i].life <= 0) r.afterimages.splice(i, 1);
+  }
+  if (r.dashTimer > 0 && r.afterimages.length < 6 && Math.random() < 0.65) {
+    r.afterimages.push({
+      x: r.playerX,
+      y: r.playerY - r.hopZ,
+      facing: r.facing,
+      life: 0.18,
+      maxLife: 0.18,
+    });
+  }
+
+  // Advance Sprite Sheet playback inside Vista Juego independently of main canvas
+  if (state.mode === 'sheet' && state.frames.length > 1) {
+    const fps = parseInt($('sel-fps')?.value, 10) || state.cfg.anim_fps || 8;
+    const moving = Math.hypot(r.vx, r.vy) > 6 || r.patrol || !!state.animTimer;
+    if (moving || r.playable) {
+      r.animAccum += dt;
+      const step = 1 / Math.max(2, fps);
+      if (r.animAccum >= step) {
+        r.animAccum %= step;
+        r.sheetFrameIdx = (r.sheetFrameIdx + 1) % state.frames.length;
+      }
+    } else {
+      r.sheetFrameIdx = state.animIdx % state.frames.length;
+    }
+  }
+
+  // Pause physics while user is manually dragging or scaling the sprite on the canvas
+  if (r.spriteDragMode) {
+    r.vx = 0;
+    r.vy = 0;
+  } else if (r.gameMode === 'topdown') {
+    // ---- 8-DIRECTIONAL TOP-DOWN RPG MODE ----
+    const moveSpeed = r.dashTimer > 0 ? 185 : 86;
+    if (r.playable) {
+      let ix = (r.keys.right ? 1 : 0) - (r.keys.left ? 1 : 0);
+      let iy = (r.keys.down ? 1 : 0) - (r.keys.up ? 1 : 0);
+      if (r.keys.dash && r.dashCooldown <= 0) triggerReadabilityDash();
+      if (r.dashTimer <= 0) {
+        if (ix !== 0 || iy !== 0) {
+          const len = Math.hypot(ix, iy) || 1;
+          ix /= len; iy /= len;
+          r.vx += (ix * moveSpeed - r.vx) * Math.min(1, dt * 15);
+          r.vy += (iy * moveSpeed - r.vy) * Math.min(1, dt * 15);
+          if (Math.abs(ix) > 0.05) r.facing = ix > 0 ? 1 : -1;
+        } else {
+          r.vx *= Math.pow(0.0005, dt);
+          r.vy *= Math.pow(0.0005, dt);
+          if (Math.abs(r.vx) < 1) r.vx = 0;
+          if (Math.abs(r.vy) < 1) r.vy = 0;
+        }
+      }
+      if (r.keys.jump && !r.jumpHeldPrev && r.hopZ <= 0.1) {
+        r.hopVz = 112;
+        spawnDustBurst(r.playerX, r.playerY, 5);
+      }
+    } else if (r.patrol) {
+      const ang = r.time * 0.9;
+      r.vx = Math.cos(ang) * 56;
+      r.vy = Math.sin(ang * 1.4) * 34;
+      r.facing = r.vx >= 0 ? 1 : -1;
+    } else {
+      r.vx *= Math.pow(0.0005, dt);
+      r.vy *= Math.pow(0.0005, dt);
+      if (Math.abs(r.vx) < 0.5) r.vx = 0;
+      if (Math.abs(r.vy) < 0.5) r.vy = 0;
+    }
+    r.jumpHeldPrev = !!r.keys.jump;
+
+    // RPG Hop elevation
+    if (r.hopZ > 0 || r.hopVz > 0) {
+      r.hopZ += r.hopVz * dt;
+      r.hopVz -= 360 * dt;
+      if (r.hopZ <= 0) {
+        r.hopZ = 0;
+        r.hopVz = 0;
+        spawnDustBurst(r.playerX, r.playerY, 4);
+      }
+    }
+    r.grounded = r.hopZ <= 0.1;
+    r.crouching = false;
+
+    if (r.playable || r.patrol) {
+      r.cameraX += r.vx * dt;
+      r.cameraY += r.vy * dt;
+      const targetX = GAME_W / 2 + Math.max(-18, Math.min(18, r.vx * 0.22));
+      const targetY = GAME_H * 0.56 + Math.max(-14, Math.min(14, r.vy * 0.2));
+      r.playerX += (targetX - r.playerX) * Math.min(1, dt * 5);
+      r.playerY += (targetY - r.playerY) * Math.min(1, dt * 5);
+    } else {
+      r.playerX = Math.max(22, Math.min(GAME_W - 22, r.playerX + r.vx * dt));
+      r.playerY = Math.max(36, Math.min(GAME_H - 14, r.playerY + r.vy * dt));
+    }
+  } else {
+    // ---- 2D PLATFORMER MODE (Full WASD + Double Jump + Drop-Through + Crouch + Dash) ----
+    const moveSpeed = r.dashTimer > 0 ? 195 : (r.crouching ? 34 : 80);
+    const gravity = 345;
+    const jumpVel = -148;
+    const jumpPressed = !!(r.keys.jump || r.keys.up);
+    const jumpJustPressed = jumpPressed && !r.jumpHeldPrev;
+    r.jumpHeldPrev = jumpPressed;
+
+    if (r.grounded) {
+      r.coyoteTimer = 0.11;
+      r.jumpsLeft = 2;
+    } else {
+      r.coyoteTimer = Math.max(0, r.coyoteTimer - dt);
+    }
+
+    r.crouching = false;
+    if (r.playable) {
+      if (r.keys.dash && r.dashCooldown <= 0) triggerReadabilityDash();
+      let dir = (r.keys.right ? 1 : 0) - (r.keys.left ? 1 : 0);
+
+      // S / Down: drop through one-way platforms, fast-fall, or crouch
+      if (r.keys.down) {
+        if (r.grounded && r.playerY < GAME_GROUND_Y - 1) {
+          r.dropThroughTimer = 0.24;
+          r.playerY += 2;
+          r.grounded = false;
+          r.vy = 28;
+        } else if (r.grounded) {
+          r.crouching = true;
+        } else {
+          r.vy += gravity * 0.95 * dt; // fast-fall
+        }
+      }
+
+      if (r.dashTimer <= 0) {
+        if (dir !== 0) {
+          if (r.grounded && dir !== r.facing && Math.abs(r.vx) > 40) {
+            spawnDustBurst(r.playerX, r.playerY, 3);
+          }
+          r.vx += (dir * moveSpeed - r.vx) * Math.min(1, dt * 15);
+          r.facing = dir;
+        } else {
+          r.vx *= Math.pow(0.0008, dt);
+          if (Math.abs(r.vx) < 1) r.vx = 0;
+        }
+      }
+
+      if (jumpJustPressed) {
+        if (r.coyoteTimer > 0) {
+          r.vy = jumpVel;
+          r.grounded = false;
+          r.coyoteTimer = 0;
+          r.jumpsLeft = 1;
+          spawnDustBurst(r.playerX, r.playerY, 6);
+        } else if (r.jumpsLeft > 0) {
+          r.vy = jumpVel * 0.92;
+          r.jumpsLeft -= 1;
+          spawnDustBurst(r.playerX, r.playerY, 6, '170, 235, 255');
+        }
+      }
+      // Variable jump height: releasing jump early softens apex cleanly
+      if (!jumpPressed && r.vy < -55) {
+        r.vy *= Math.pow(0.08, dt);
+      }
+    } else if (r.patrol) {
+      r.vx += (r.patrolDir * 52 - r.vx) * Math.min(1, dt * 8);
+      r.facing = r.patrolDir;
+      r.patrolJumpCd -= dt;
+      if (r.patrolJumpCd <= 0 && r.grounded) {
+        r.vy = jumpVel * 0.92;
+        r.grounded = false;
+        r.patrolJumpCd = 1.9 + Math.random() * 1.8;
+        spawnDustBurst(r.playerX, r.playerY, 5);
+      }
+    } else {
+      r.vx *= Math.pow(0.0005, dt);
+      if (Math.abs(r.vx) < 0.5) r.vx = 0;
+    }
+
+    const prevY = r.playerY;
+    if (r.dashTimer <= 0) {
+      r.vy += gravity * dt;
+    }
+    r.playerY += r.vy * dt;
+
+    // World camera scroll vs screen-space movement
+    if (r.patrol || r.playable) {
+      r.cameraX += r.vx * dt;
+      const targetScreenX = GAME_W / 2 + r.facing * (Math.abs(r.vx) > 8 ? 14 : 0);
+      r.playerX += (targetScreenX - r.playerX) * Math.min(1, dt * 5);
+    } else {
+      r.playerX = Math.max(20, Math.min(GAME_W - 20, r.playerX + r.vx * dt));
+    }
+
+    // One-way platform collision check (when falling & not dropping through with S)
+    let landed = false;
+    if (r.vy >= 0 && r.dropThroughTimer <= 0 && state.mode !== 'background') {
+      const pOff = ((Math.floor(r.cameraX) % GAME_W) + GAME_W) % GAME_W;
+      for (const plat of GAME_PLATFORMS) {
+        for (const rep of [-GAME_W, 0, GAME_W]) {
+          const px = plat.x - pOff + rep;
+          if (r.playerX >= px - 4 && r.playerX <= px + plat.w + 4 && prevY <= plat.y + 3 && r.playerY >= plat.y) {
+            r.playerY = plat.y;
+            if (!r.grounded && r.vy > 45) spawnDustBurst(r.playerX, r.playerY, 4);
+            r.vy = 0;
+            r.grounded = true;
+            landed = true;
+            break;
+          }
+        }
+        if (landed) break;
+      }
+    }
+
+    // Main ground collision
+    if (!landed) {
+      if (r.playerY >= GAME_GROUND_Y) {
+        if (!r.grounded && r.vy > 45) spawnDustBurst(r.playerX, GAME_GROUND_Y, 5);
+        r.playerY = GAME_GROUND_Y;
+        r.vy = 0;
+        r.grounded = true;
+      } else {
+        r.grounded = false;
+      }
+    }
+  }
+
+  // Dust & spark particles + floating damage numbers
+  for (let i = r.particles.length - 1; i >= 0; i--) {
+    const p = r.particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += (r.gameMode === 'topdown' ? 18 : 60) * dt;
+    p.life -= dt;
+    if (p.life <= 0) r.particles.splice(i, 1);
+  }
+  for (let i = r.dmgPopups.length - 1; i >= 0; i--) {
+    const d = r.dmgPopups[i];
+    d.y += d.vy * dt;
+    d.vy *= 0.94;
+    d.life -= dt;
+    if (d.life <= 0) r.dmgPopups.splice(i, 1);
   }
 }
 
 function renderReadabilityPreview() {
   const rCanvas = $('readability-canvas');
-  if (!rCanvas || !state.rgba || state.imgW === 0 || state.imgH === 0) return;
-  const rctx = rCanvas.getContext('2d');
+  if (!rCanvas) return;
+  const r = state.readability;
+  const rctx = rCanvas.getContext('2d', { willReadFrequently: true });
   const w = rCanvas.width;
   const h = rCanvas.height;
   rctx.imageSmoothingEnabled = false;
 
-  const scene = state.readability.scene || 'day';
-  const groundY = Math.round(h * 0.78);
+  const hasSprite = !!(state.rgba && state.imgW > 0 && state.imgH > 0);
+  const shakeX = r.shakeTimer > 0 ? Math.round((Math.random() - 0.5) * 5) : 0;
+  const shakeY = r.shakeTimer > 0 ? Math.round((Math.random() - 0.5) * 4) : 0;
 
-  // Fondos procedurales estilo juego 2D para test real de contraste y silueta
-  if (scene === 'day') {
-    rctx.fillStyle = '#5ba3df'; rctx.fillRect(0, 0, w, Math.round(h * 0.42));
-    rctx.fillStyle = '#89c7f0'; rctx.fillRect(0, Math.round(h * 0.42), w, groundY - Math.round(h * 0.42));
-    rctx.fillStyle = '#538e6d'; rctx.fillRect(0, groundY - 14, w, 14);
-    rctx.fillStyle = '#5ab552'; rctx.fillRect(0, groundY, w, 4);
-    rctx.fillStyle = '#366f3e'; rctx.fillRect(0, groundY + 4, w, h - groundY - 4);
-  } else if (scene === 'forest') {
-    rctx.fillStyle = '#182f28'; rctx.fillRect(0, 0, w, groundY);
-    rctx.fillStyle = '#11211c';
-    for (let tx = 14; tx < w; tx += 46) rctx.fillRect(tx, 0, 14, groundY);
-    rctx.fillStyle = '#244536'; rctx.fillRect(0, groundY - 12, w, 12);
-    rctx.fillStyle = '#477542'; rctx.fillRect(0, groundY, w, 3);
-    rctx.fillStyle = '#27442d'; rctx.fillRect(0, groundY + 3, w, h - groundY - 3);
-  } else if (scene === 'dungeon') {
-    rctx.fillStyle = '#121420'; rctx.fillRect(0, 0, w, groundY);
-    rctx.fillStyle = '#1c1f30';
-    for (let by = 8; by < groundY; by += 16) {
-      const shift = ((by / 16) % 2) * 14;
-      for (let bx = shift; bx < w; bx += 28) rctx.fillRect(bx, by, 24, 12);
+  rctx.save();
+  rctx.translate(shakeX, shakeY);
+
+  // 1. Background / World Layer
+  if (state.mode === 'background' && hasSprite) {
+    // In Background mode, render the user's OWN landscape or parallax layers as the playable world!
+    const usePlx = state.parallax.enabled && state.parallax.layers.length > 0;
+    if (usePlx) {
+      for (const layer of state.parallax.layers) {
+        const shift = ((r.cameraX * layer.speed) % w + w) % w;
+        const sx = Math.round(shift);
+        rctx.drawImage(layer.canvas, -sx, 0, w, h);
+        rctx.drawImage(layer.canvas, w - sx, 0, w, h);
+      }
+    } else {
+      if (readSpriteCanvas.width !== state.imgW || readSpriteCanvas.height !== state.imgH) {
+        readSpriteCanvas.width = state.imgW;
+        readSpriteCanvas.height = state.imgH;
+      }
+      readSpriteCtx.putImageData(new ImageData(getCanvasDisplayBuffer(), state.imgW, state.imgH), 0, 0);
+      const shift = ((r.cameraX * 0.55) % w + w) % w;
+      const sx = Math.round(shift);
+      rctx.drawImage(readSpriteCanvas, -sx, 0, w, h);
+      rctx.drawImage(readSpriteCanvas, w - sx, 0, w, h);
     }
-    rctx.fillStyle = '#3d415c'; rctx.fillRect(0, groundY, w, 3);
-    rctx.fillStyle = '#25283a'; rctx.fillRect(0, groundY + 3, w, h - groundY - 3);
+    // Subtle ground track & procedural test adventurer running across user's background (scalable & draggable!)
+    const demoScale = getEffectiveReadabilityScale() / 2;
+    const demoW = Math.round(16 * demoScale);
+    const demoH = Math.round(22 * demoScale);
+    r.spriteRect = {
+      sx: Math.round(r.playerX - demoW / 2),
+      sy: Math.round(r.playerY - r.hopZ - demoH),
+      dw: demoW,
+      dh: demoH,
+      scale: getEffectiveReadabilityScale(),
+      baseW: 16,
+      baseH: 22,
+      cx: r.playerX,
+      cy: r.playerY - r.hopZ - demoH / 2,
+    };
+    rctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    rctx.beginPath();
+    rctx.ellipse(Math.round(r.playerX), Math.round(r.playerY) + 1, Math.max(5, Math.round(7 * demoScale)), Math.max(2, Math.round(2.5 * demoScale)), 0, 0, Math.PI * 2);
+    rctx.fill();
+    rctx.save();
+    rctx.translate(Math.round(r.playerX), Math.round(r.playerY - r.hopZ));
+    rctx.scale(demoScale * (r.crouching ? 1.12 : 1), demoScale * (r.crouching ? 0.84 : 1));
+    drawProceduralHero(rctx, 0, 0, r.facing, r.time, Math.hypot(r.vx, r.gameMode === 'topdown' ? r.vy : 0) > 6 || r.patrol, r.grounded);
+    rctx.restore();
+    if ((r.hoverSprite || r.hoverCorner || r.spriteDragMode) && r.inspect !== 'light') {
+      drawSpriteResizeGizmo(rctx, r.spriteRect, r.hoverCorner);
+    }
   } else {
-    rctx.fillStyle = '#d98f52'; rctx.fillRect(0, 0, w, Math.round(h * 0.45));
-    rctx.fillStyle = '#f2c37c'; rctx.fillRect(0, Math.round(h * 0.45), w, groundY - Math.round(h * 0.45));
-    rctx.fillStyle = '#c47e45'; rctx.fillRect(0, groundY - 12, w, 12);
-    rctx.fillStyle = '#f0c47d'; rctx.fillRect(0, groundY, w, 4);
-    rctx.fillStyle = '#c78c4a'; rctx.fillRect(0, groundY + 4, w, h - groundY - 4);
-  }
-
-  const scale = state.readability.scale || 2;
-  const dw = state.imgW * scale;
-  const dh = state.imgH * scale;
-  const sx = Math.round((w - dw) / 2);
-  const sy = state.mode === 'background'
-    ? Math.round((h - dh) / 2)
-    : Math.round(groundY - dh + (state.cfg.alignment === 'center' ? dh * 0.15 : 2));
-
-  if (state.readability.silhouette) {
-    const src = state.rgba;
-    if (!silBuf || silBuf.length !== src.length) {
-      silBuf = new Uint8ClampedArray(src.length);
+    // Sprite / Sprite Sheet / Empty Canvas: Platformer OR Top-Down RPG biome!
+    if (r.gameMode === 'topdown') {
+      drawTopDownWorld(rctx, r.scene || 'day', r.time, r.cameraX, r.cameraY);
+    } else {
+      drawBiomeWorld(rctx, r.scene || 'day', r.time, r.cameraX);
     }
-    const isDarkBg = scene === 'dungeon' || scene === 'forest';
-    const col = isDarkBg ? 242 : 14;
-    for (let i = 0; i < src.length; i += 4) {
-      if (src[i + 3] > 0) {
-        silBuf[i] = col;
-        silBuf[i + 1] = col;
-        silBuf[i + 2] = col;
-        silBuf[i + 3] = 255;
+
+    if (hasSprite) {
+      // Choose live RGBA source (current frame in Sheet playback or active composited canvas)
+      let activeRgba = getCanvasDisplayBuffer();
+      let sw = state.imgW;
+      let sh = state.imgH;
+      if (state.mode === 'sheet' && state.frames.length > 0) {
+        const f = state.frames[r.sheetFrameIdx % state.frames.length];
+        if (f && f.rgba && f.w > 0 && f.h > 0) {
+          activeRgba = (r.sheetFrameIdx % state.frames.length === state.animIdx) ? getCanvasDisplayBuffer() : f.rgba;
+          sw = f.w;
+          sh = f.h;
+        }
+      }
+
+      // Compute / refresh tight opaque bounding box & luminance metrics
+      if (r.metricsRef !== activeRgba || r.contrastThrottle <= 0) {
+        const m = computeSpriteMetrics(activeRgba, sw, sh);
+        r.opaqueBounds = m.bounds;
+        r.spriteAvgLum = m.avgLum;
+        r.metricsRef = activeRgba;
+      }
+
+      const scale = getEffectiveReadabilityScale();
+      const crouchX = r.crouching ? 1.12 : 1;
+      const crouchY = r.crouching ? 0.84 : 1;
+      const dw = Math.max(4, Math.round(sw * scale * crouchX));
+      const dh = Math.max(4, Math.round(sh * scale * crouchY));
+      const speedMag = Math.hypot(r.vx, r.gameMode === 'topdown' ? r.vy : 0);
+      const bob = (r.grounded && speedMag < 4 && state.mode === 'single' && !r.crouching)
+        ? Math.round(Math.sin(r.time * 3.2) * 0.6)
+        : (r.grounded && speedMag >= 4 && state.mode === 'single' && !r.crouching)
+          ? -Math.round(Math.abs(Math.sin(r.time * 13)) * 2)
+          : 0;
+
+      // Ground anchor aligned accurately to opaque feet
+      const footOffsetPx = r.opaqueBounds ? (sh - 1 - r.opaqueBounds.maxY) * scale * crouchY : 0;
+      const sx = Math.round(r.playerX - dw / 2);
+      const sy = Math.round(r.playerY - r.hopZ - dh + footOffsetPx + bob);
+      r.spriteRect = { sx, sy, dw, dh, scale, baseW: sw, baseH: sh, cx: r.playerX, cy: sy + dh / 2 };
+
+      // Sample biome background luminance behind the sprite BEFORE drawing sprite (for live Contrast Ratio!)
+      r.contrastThrottle -= 1;
+      if (r.contrastThrottle <= 0) {
+        r.contrastThrottle = 12;
+        const bx = Math.max(0, Math.min(w - 4, sx));
+        const by = Math.max(0, Math.min(h - 4, sy));
+        const bw = Math.max(4, Math.min(w - bx, dw));
+        const bh = Math.max(4, Math.min(h - by, dh));
+        try {
+          const bgImg = rctx.getImageData(bx, by, bw, bh).data;
+          let bgLum = 0;
+          let bgN = 0;
+          for (let i = 0; i < bgImg.length; i += 16) {
+            bgLum += 0.2126 * (bgImg[i] / 255) + 0.7152 * (bgImg[i + 1] / 255) + 0.0722 * (bgImg[i + 2] / 255);
+            bgN++;
+          }
+          const avgBg = bgN > 0 ? bgLum / bgN : 0.2;
+          const l1 = Math.max(r.spriteAvgLum, avgBg);
+          const l2 = Math.min(r.spriteAvgLum, avgBg);
+          const ratio = (l1 + 0.05) / (l2 + 0.05);
+          const contrastEl = $('lbl-readability-contrast');
+          if (contrastEl) {
+            const rating = ratio >= 3.8 ? 'Alto' : ratio >= 2.2 ? 'Medio' : 'Bajo';
+            contrastEl.textContent = `Contraste ${ratio.toFixed(1)}:1 • ${rating}`;
+            contrastEl.className = ratio >= 3.8
+              ? 'text-primary font-semibold shrink-0'
+              : ratio >= 2.2
+                ? 'text-secondary font-semibold shrink-0'
+                : 'text-error font-semibold shrink-0';
+          }
+          const boundsEl = $('lbl-readability-bounds');
+          if (boundsEl) {
+            const bTxt = r.opaqueBounds ? `Caja ${r.opaqueBounds.w}×${r.opaqueBounds.h}` : `${sw}×${sh}`;
+            const scTxt = Number.isInteger(scale) ? `${scale}×` : `${scale.toFixed(1)}×`;
+            boundsEl.textContent = `${bTxt} • ${scTxt}`;
+          }
+        } catch (_) {}
+      }
+
+      // Soft contact shadow on ground/platform (shrinks as character jumps higher!)
+      const airHeight = r.gameMode === 'topdown' ? r.hopZ : Math.max(0, GAME_GROUND_Y - r.playerY);
+      const shadowScale = Math.max(0.35, 1 - airHeight / 95);
+      const shadowW = Math.max(6, Math.round((r.opaqueBounds ? r.opaqueBounds.w * scale : dw * 0.6) * 0.42 * shadowScale));
+      rctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      rctx.beginPath();
+      rctx.ellipse(Math.round(r.playerX), Math.round(r.playerY) + 1, shadowW, Math.max(2, Math.round(3 * shadowScale)), 0, 0, Math.PI * 2);
+      rctx.fill();
+
+      // Prepare sprite bitmap (Normal, Silhouette, or Hit-Flash white/red)
+      let drawSource = readSpriteCanvas;
+      if (r.inspect === 'silhouette') {
+        if (!silBuf || silBuf.length !== activeRgba.length) silBuf = new Uint8ClampedArray(activeRgba.length);
+        const isDarkBg = r.scene === 'dungeon' || r.scene === 'forest';
+        const col = isDarkBg ? 244 : 14;
+        for (let i = 0; i < activeRgba.length; i += 4) {
+          if (activeRgba[i + 3] > 0) {
+            silBuf[i] = col; silBuf[i + 1] = col; silBuf[i + 2] = col; silBuf[i + 3] = 255;
+          } else {
+            silBuf[i + 3] = 0;
+          }
+        }
+        if (silCanvas.width !== sw || silCanvas.height !== sh) { silCanvas.width = sw; silCanvas.height = sh; }
+        silCtx.putImageData(new ImageData(silBuf, sw, sh), 0, 0);
+        drawSource = silCanvas;
+      } else if (r.hitTimer > 0 && Math.floor(r.hitTimer * 28) % 2 === 0) {
+        if (!readFlashBuf || readFlashBuf.length !== activeRgba.length) readFlashBuf = new Uint8ClampedArray(activeRgba.length);
+        for (let i = 0; i < activeRgba.length; i += 4) {
+          if (activeRgba[i + 3] > 0) {
+            readFlashBuf[i] = 255; readFlashBuf[i + 1] = 232; readFlashBuf[i + 2] = 228; readFlashBuf[i + 3] = 255;
+          } else {
+            readFlashBuf[i + 3] = 0;
+          }
+        }
+        if (readFlashCanvas.width !== sw || readFlashCanvas.height !== sh) { readFlashCanvas.width = sw; readFlashCanvas.height = sh; }
+        readFlashCtx.putImageData(new ImageData(readFlashBuf, sw, sh), 0, 0);
+        drawSource = readFlashCanvas;
       } else {
-        silBuf[i + 3] = 0;
+        if (readSpriteCanvas.width !== sw || readSpriteCanvas.height !== sh) { readSpriteCanvas.width = sw; readSpriteCanvas.height = sh; }
+        readSpriteCtx.putImageData(new ImageData(activeRgba, sw, sh), 0, 0);
+        drawSource = readSpriteCanvas;
+      }
+
+      // Draw crisp ghost afterimages during Dash!
+      for (const g of r.afterimages) {
+        const ga = Math.max(0, (g.life / g.maxLife) * 0.36);
+        rctx.save();
+        rctx.globalAlpha = ga;
+        const gsx = Math.round(g.x - dw / 2);
+        const gsy = Math.round(g.y - dh + footOffsetPx);
+        if (g.facing < 0) {
+          rctx.translate(Math.round(g.x * 2), 0);
+          rctx.scale(-1, 1);
+        }
+        rctx.drawImage(drawSource, gsx, gsy, dw, dh);
+        rctx.restore();
+      }
+
+      rctx.save();
+      if (r.facing < 0) {
+        rctx.translate(Math.round(r.playerX * 2), 0);
+        rctx.scale(-1, 1);
+      }
+      rctx.drawImage(drawSource, sx, sy, dw, dh);
+      rctx.restore();
+
+      // Interactive hover/drag corner resize gizmo on the sprite!
+      if ((r.hoverSprite || r.hoverCorner || r.spriteDragMode) && r.inspect !== 'light') {
+        drawSpriteResizeGizmo(rctx, r.spriteRect, r.hoverCorner);
+      }
+
+      // Hitbox + Pivot + Unity PPU Ruler overlay
+      if (r.showHitbox) {
+        drawHitboxAndPivotOverlay(rctx, sx, sy, dw, dh, scale, r.opaqueBounds);
+      }
+    } else {
+      // Empty canvas: still show playable demo adventurer scaled dynamically!
+      const demoScale = getEffectiveReadabilityScale() / 2;
+      const demoW = Math.round(16 * demoScale);
+      const demoH = Math.round(22 * demoScale);
+      r.spriteRect = {
+        sx: Math.round(r.playerX - demoW / 2),
+        sy: Math.round(r.playerY - r.hopZ - demoH),
+        dw: demoW,
+        dh: demoH,
+        scale: getEffectiveReadabilityScale(),
+        baseW: 16,
+        baseH: 22,
+        cx: r.playerX,
+        cy: r.playerY - r.hopZ - demoH / 2,
+      };
+      rctx.fillStyle = 'rgba(0, 0, 0, 0.30)';
+      rctx.beginPath();
+      rctx.ellipse(Math.round(r.playerX), Math.round(r.playerY) + 1, Math.max(5, Math.round(7 * demoScale)), Math.max(2, Math.round(2.5 * demoScale)), 0, 0, Math.PI * 2);
+      rctx.fill();
+      rctx.save();
+      rctx.translate(Math.round(r.playerX), Math.round(r.playerY - r.hopZ));
+      rctx.scale(demoScale * (r.crouching ? 1.12 : 1), demoScale * (r.crouching ? 0.84 : 1));
+      drawProceduralHero(rctx, 0, 0, r.facing, r.time, Math.hypot(r.vx, r.gameMode === 'topdown' ? r.vy : 0) > 6 || r.patrol, r.grounded);
+      rctx.restore();
+
+      if ((r.hoverSprite || r.hoverCorner || r.spriteDragMode) && r.inspect !== 'light') {
+        drawSpriteResizeGizmo(rctx, r.spriteRect, r.hoverCorner);
+      }
+
+      rctx.fillStyle = 'rgba(10, 12, 18, 0.72)';
+      rctx.fillRect(62, 10, 196, 15);
+      rctx.fillStyle = '#e3e2e7';
+      rctx.font = '8px monospace';
+      rctx.textAlign = 'center';
+      rctx.fillText('DEMO ACTIVA • Usa WASD o abre tu sprite', w / 2, 20);
+      rctx.textAlign = 'left';
+      if ($('lbl-readability-bounds')) $('lbl-readability-bounds').textContent = `Demo • ${getEffectiveReadabilityScale().toFixed(1)}×`;
+      if ($('lbl-readability-contrast')) {
+        $('lbl-readability-contrast').textContent = 'Listo para sprite';
+        $('lbl-readability-contrast').className = 'text-outline font-semibold shrink-0';
       }
     }
-    if (silCanvas.width !== state.imgW || silCanvas.height !== state.imgH) {
-      silCanvas.width = state.imgW;
-      silCanvas.height = state.imgH;
-    }
-    silCtx.putImageData(new ImageData(silBuf, state.imgW, state.imgH), 0, 0);
-    rctx.drawImage(silCanvas, sx, sy, dw, dh);
-  } else {
-    rctx.drawImage(offCanvas, sx, sy, dw, dh);
   }
+
+  // 1.5 Pixel Slash Attack VFX
+  drawSlashArcVfx(rctx, r);
+
+  // 2. Dust / Spark Particles & Floating Damage Numbers
+  for (const p of r.particles) {
+    const a = Math.max(0, Math.min(1, p.life / p.maxLife));
+    rctx.fillStyle = `rgba(${p.color || '245, 242, 232'}, ${(a * 0.82).toFixed(2)})`;
+    rctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+  }
+  for (const d of r.dmgPopups) {
+    rctx.save();
+    rctx.font = 'bold 10px monospace';
+    rctx.textAlign = 'center';
+    rctx.fillStyle = '#120c14';
+    rctx.fillText(d.text, Math.round(d.x) + 1, Math.round(d.y) + 1);
+    rctx.fillStyle = '#ff6b6b';
+    rctx.fillText(d.text, Math.round(d.x), Math.round(d.y));
+    rctx.restore();
+  }
+
+  // 3. Dynamic 2D Torch / Point Light Inspection Mode
+  if (r.inspect === 'light') {
+    const lx = r.lightHovering ? r.lightX : (GAME_W / 2 + Math.cos(r.time * 1.4) * 68);
+    const ly = r.lightHovering ? r.lightY : (GAME_H * 0.42 + Math.sin(r.time * 2.0) * 24);
+    const grad = rctx.createRadialGradient(lx, ly, 12, lx, ly, 125);
+    grad.addColorStop(0, 'rgba(255, 232, 175, 0.06)');
+    grad.addColorStop(0.45, 'rgba(18, 20, 32, 0.42)');
+    grad.addColorStop(1, 'rgba(6, 8, 14, 0.88)');
+    rctx.fillStyle = grad;
+    rctx.fillRect(-8, -8, w + 16, h + 16);
+    // Tiny warm lantern cursor marker
+    rctx.fillStyle = '#ffe599';
+    rctx.fillRect(Math.round(lx) - 1, Math.round(ly) - 1, 3, 3);
+  }
+
+  // 4. Perceptual Grayscale Value Check (Rec.709 Luminance across the ENTIRE game viewport!)
+  if (r.inspect === 'values') {
+    const frame = rctx.getImageData(0, 0, w, h);
+    const d = frame.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) | 0;
+      d[i] = y; d[i + 1] = y; d[i + 2] = y;
+    }
+    rctx.putImageData(frame, 0, 0);
+  }
+
+  // 5. Optional In-Game HUD Overlay
+  if (r.showHud) {
+    drawPixelHudOverlay(rctx, r);
+  }
+
+  rctx.restore();
+}
+
+function startReadabilityLoop() {
+  const r = state.readability;
+  if (r.rafId) return;
+  r.lastTs = performance.now();
+  const tick = (ts) => {
+    if (!state.readability.open || state.view !== 'editor') {
+      state.readability.rafId = null;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0.001, (ts - state.readability.lastTs) / 1000));
+    state.readability.lastTs = ts;
+    stepReadabilitySimulation(dt);
+    renderReadabilityPreview();
+    state.readability.rafId = requestAnimationFrame(tick);
+  };
+  r.rafId = requestAnimationFrame(tick);
+}
+
+function clearReadabilityKeys() {
+  const k = state.readability.keys;
+  k.left = false;
+  k.right = false;
+  k.up = false;
+  k.down = false;
+  k.jump = false;
+  k.dash = false;
+  k.attack = false;
+  k.hit = false;
+  syncWasdKeycapUi();
+}
+
+function stopReadabilityLoop() {
+  const r = state.readability;
+  if (r.rafId) {
+    cancelAnimationFrame(r.rafId);
+    r.rafId = null;
+  }
+  clearReadabilityKeys();
 }
 
 // ---------------------------------------------------------------------------
@@ -2329,12 +3691,14 @@ function showView(viewName) {
   if (viewName === 'home') {
     stopAnimation();
     stopParallaxPreview();
+    stopReadabilityLoop();
     $('view-home').classList.remove('hidden');
     $('view-editor').classList.add('hidden');
     refreshHomeInfo();
   } else {
     $('view-home').classList.add('hidden');
     $('view-editor').classList.remove('hidden');
+    if (state.readability.open) startReadabilityLoop();
     requestAnimationFrame(() => {
       resizeCanvasToWell();
       if (state.rgba) fitToView();
@@ -3222,54 +4586,735 @@ $('rng-layer-opacity').oninput = () => {
   redraw();
 };
 
-// In-Game Readability PiP controls
+// Interactive 2D Game Testbench & Readability Studio controls
+function applyReadabilityPanelBounds() {
+  const r = state.readability;
+  const pip = $('readability-pip');
+  if (!pip || !r.open || r.expanded) return;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const defaultW = Math.min(440, Math.max(290, vw - 28));
+  const w = Math.max(290, Math.min(vw - 16, r.panelWidth || defaultW));
+  pip.style.width = `${Math.round(w)}px`;
+  pip.classList.toggle('is-compact', w < 370);
+
+  // Measure rendered height after width is applied so we can clamp cleanly
+  const h = pip.offsetHeight || 340;
+  let left = r.panelLeft;
+  let top = r.panelTop;
+  if (left === null || top === null) {
+    const well = $('canvas-well');
+    if (well) {
+      const wr = well.getBoundingClientRect();
+      left = wr.right - w - 12;
+      top = wr.bottom - h - 12;
+    } else {
+      left = vw - w - 16;
+      top = vh - h - 16;
+    }
+  }
+  left = Math.max(8, Math.min(vw - w - 8, left));
+  top = Math.max(8, Math.min(vh - h - 8, top));
+  r.panelWidth = w;
+  r.panelLeft = left;
+  r.panelTop = top;
+  pip.style.left = `${Math.round(left)}px`;
+  pip.style.top = `${Math.round(top)}px`;
+  pip.style.right = 'auto';
+  pip.style.bottom = 'auto';
+}
+
+function setReadabilityScaleValue(nextScale, toast = false) {
+  const r = state.readability;
+  if (nextScale === 'auto') {
+    r.scale = 'auto';
+    if (toast) showReadabilityToast('Escala Auto');
+  } else {
+    const clamped = Math.max(0.4, Math.min(5.0, Math.round(Number(nextScale) * 20) / 20));
+    r.scale = Number(clamped.toFixed(2));
+    if (toast) showReadabilityToast(`Escala ${r.scale.toFixed(r.scale % 1 === 0 ? 0 : 1)}×`);
+  }
+  r.contrastThrottle = 0;
+  syncReadabilityUi();
+  renderReadabilityPreview();
+}
+
 function syncReadabilityUi() {
   const r = state.readability;
-  $('readability-pip').classList.toggle('hidden', !r.open);
+  const pip = $('readability-pip');
+  const backdrop = $('readability-backdrop');
+  if (!pip) return;
+
+  pip.classList.toggle('hidden', !r.open);
+  pip.classList.toggle('is-expanded', !!(r.open && r.expanded));
+  backdrop?.classList.toggle('hidden', !(r.open && r.expanded));
+
+  if (r.open && !r.expanded) {
+    requestAnimationFrame(() => applyReadabilityPanelBounds());
+  } else if (r.expanded) {
+    pip.classList.remove('is-compact');
+  }
+
   $('btn-toggle-readability').className = r.open
-    ? 'px-2 py-0.5 rounded bg-primary text-on-primary text-[11px] font-semibold transition-colors'
-    : 'px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-on-surface transition-colors';
+    ? 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-primary text-on-primary text-[11px] font-semibold transition-colors'
+    : 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[11px] font-semibold text-on-surface-variant hover:border-primary hover:text-on-surface transition-colors';
+
+  if ($('btn-readability-play')) {
+    $('btn-readability-play').textContent = r.playable ? '■ Jugando' : '▶ Jugar';
+    $('btn-readability-play').className = r.playable
+      ? 'px-2 py-0.5 rounded bg-primary text-on-primary text-[10px] font-bold transition-colors'
+      : 'px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-semibold text-on-surface hover:border-primary transition-colors';
+  }
+  if ($('btn-readability-patrol')) {
+    $('btn-readability-patrol').className = r.patrol
+      ? 'px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold transition-colors'
+      : 'px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-semibold text-on-surface-variant hover:text-on-surface transition-colors';
+  }
+  if ($('btn-readability-expand')) {
+    $('btn-readability-expand').textContent = r.expanded ? '⤡' : '⤢';
+    $('btn-readability-expand').title = r.expanded ? 'Volver a ventana flotante (Esc)' : 'Expandir a Teatro Jugable';
+  }
+  if ($('lbl-readability-mode')) {
+    const modeTag = r.gameMode === 'topdown' ? 'RPG 8-DIR' : 'PLAT';
+    $('lbl-readability-mode').textContent = r.playable
+      ? `${modeTag} • WASD ACTIVO`
+      : r.patrol
+        ? `${modeTag} • PATRULLA`
+        : state.mode === 'background'
+          ? 'MUNDO 16:9 • 60 FPS'
+          : `${modeTag} • WASD listo`;
+  }
+  $('readability-wasd-hud')?.classList.toggle('hidden', !r.playable);
+  $('readability-crt-overlay')?.classList.toggle('hidden', !r.showCrt);
+
+  document.querySelectorAll('.rgmode-btn').forEach((b) => {
+    const active = b.dataset.rgmode === r.gameMode;
+    b.className = `rgmode-btn px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${active ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`;
+  });
+
+  const effScale = getEffectiveReadabilityScale();
+  const rngScale = $('rng-readability-scale');
+  if (rngScale) rngScale.value = String(Math.round(effScale * 100));
+  if ($('lbl-readability-scale')) {
+    $('lbl-readability-scale').textContent = r.scale === 'auto'
+      ? `Auto`
+      : `${effScale.toFixed(effScale % 1 === 0 ? 0 : 1)}×`;
+  }
+
   document.querySelectorAll('.rscale-btn').forEach((b) => {
-    const active = Number(b.dataset.rscale) === r.scale;
-    b.className = `rscale-btn px-1.5 py-0.5 rounded font-mono text-[10px] ${active ? 'bg-primary text-on-primary font-bold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+    const val = b.dataset.rscale === 'auto' ? 'auto' : Number(b.dataset.rscale);
+    const active = val === 'auto' ? r.scale === 'auto' : (r.scale !== 'auto' && Math.abs(Number(r.scale) - val) < 0.05);
+    const pad = val === 'auto' ? 'px-1.5' : 'px-1';
+    b.className = `rscale-btn ${pad} py-0.5 rounded font-mono text-[10px] transition-colors ${active ? 'bg-primary text-on-primary font-bold' : 'text-on-surface-variant hover:text-on-surface'}`;
   });
   document.querySelectorAll('.rscene-btn').forEach((b) => {
     const active = b.dataset.rscene === r.scene;
-    b.className = `rscene-btn py-0.5 rounded text-[10px] ${active ? 'bg-primary text-on-primary font-semibold' : 'bg-surface-container-lowest text-on-surface-variant'}`;
+    b.className = `rscene-btn py-1 rounded text-[10px] font-semibold transition-colors ${active ? 'bg-primary text-on-primary' : 'bg-surface-container-lowest text-on-surface-variant hover:text-on-surface'}`;
   });
-  $('btn-readability-silhouette').className = r.silhouette
-    ? 'px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-semibold'
-    : 'px-1.5 py-0.5 rounded bg-surface-container-lowest text-on-surface-variant text-[10px]';
+  document.querySelectorAll('.rinspect-btn').forEach((b) => {
+    const active = b.dataset.rinspect === r.inspect;
+    b.className = `rinspect-btn px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${active ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:text-on-surface'}`;
+  });
+
+  const overlayActive = 'px-1.5 py-0.5 rounded bg-primary text-on-primary text-[10px] font-mono font-bold transition-colors';
+  const overlayIdle = 'px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant text-[10px] font-mono text-on-surface-variant hover:text-on-surface transition-colors';
+  if ($('btn-readability-hud')) $('btn-readability-hud').className = r.showHud ? overlayActive : overlayIdle;
+  if ($('btn-readability-hitbox')) $('btn-readability-hitbox').className = r.showHitbox ? overlayActive : overlayIdle;
+  if ($('btn-readability-crt')) $('btn-readability-crt').className = r.showCrt ? overlayActive : overlayIdle;
+  if ($('btn-readability-speed')) {
+    $('btn-readability-speed').textContent = `⏱ ${r.timeScale}×`;
+    $('btn-readability-speed').className = r.timeScale !== 1 ? overlayActive : overlayIdle;
+  }
+  syncWasdKeycapUi();
 }
 
-$('btn-toggle-readability').onclick = () => {
-  state.readability.open = !state.readability.open;
+function setReadabilityOpen(open) {
+  const r = state.readability;
+  r.open = !!open;
+  if (!r.open) {
+    r.playable = false;
+    r.expanded = false;
+    stopReadabilityLoop();
+  } else {
+    r.contrastThrottle = 0;
+    startReadabilityLoop();
+  }
   syncReadabilityUi();
-  if (state.readability.open) renderReadabilityPreview();
-};
-$('btn-close-readability').onclick = () => {
-  state.readability.open = false;
+  if (r.open) renderReadabilityPreview();
+}
+
+function exportReadabilitySnapshot() {
+  const rCanvas = $('readability-canvas');
+  if (!rCanvas) return;
+  const out = document.createElement('canvas');
+  out.width = GAME_W * 3;
+  out.height = GAME_H * 3;
+  const octx = out.getContext('2d');
+  octx.imageSmoothingEnabled = false;
+  octx.drawImage(rCanvas, 0, 0, out.width, out.height);
+  const a = document.createElement('a');
+  a.download = `pixelar_vista_juego_${Date.now()}.png`;
+  a.href = out.toDataURL('image/png');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showReadabilityToast('Captura 960×540 guardada', 1.6);
+}
+
+$('btn-toggle-readability').onclick = () => setReadabilityOpen(!state.readability.open);
+$('btn-close-readability').onclick = () => setReadabilityOpen(false);
+$('readability-backdrop')?.addEventListener('click', () => {
+  state.readability.expanded = false;
   syncReadabilityUi();
-};
-$('btn-readability-silhouette').onclick = () => {
-  state.readability.silhouette = !state.readability.silhouette;
+});
+$('btn-readability-expand')?.addEventListener('click', () => {
+  state.readability.expanded = !state.readability.expanded;
   syncReadabilityUi();
-  renderReadabilityPreview();
-};
+});
+$('btn-readability-play')?.addEventListener('click', () => {
+  const r = state.readability;
+  r.playable = !r.playable;
+  if (r.playable) {
+    r.patrol = false;
+    clearReadabilityKeys();
+    showReadabilityToast(r.gameMode === 'topdown' ? 'WASD 8-Dir activado' : 'WASD + Espacio activado', 1.3);
+  }
+  syncReadabilityUi();
+});
+$('btn-readability-patrol')?.addEventListener('click', () => {
+  const r = state.readability;
+  r.patrol = !r.patrol;
+  if (r.patrol) r.playable = false;
+  syncReadabilityUi();
+});
+$('btn-readability-attack')?.addEventListener('click', () => {
+  triggerReadabilityAttack();
+});
+$('btn-readability-hit')?.addEventListener('click', () => {
+  triggerReadabilityHit();
+});
+$('btn-readability-snap')?.addEventListener('click', () => {
+  exportReadabilitySnapshot();
+});
+$('btn-readability-hud')?.addEventListener('click', () => {
+  state.readability.showHud = !state.readability.showHud;
+  syncReadabilityUi();
+});
+$('btn-readability-hitbox')?.addEventListener('click', () => {
+  state.readability.showHitbox = !state.readability.showHitbox;
+  syncReadabilityUi();
+});
+$('btn-readability-crt')?.addEventListener('click', () => {
+  state.readability.showCrt = !state.readability.showCrt;
+  syncReadabilityUi();
+});
+$('btn-readability-speed')?.addEventListener('click', () => {
+  const steps = [1, 0.5, 0.25, 1.5];
+  const idx = steps.indexOf(state.readability.timeScale);
+  state.readability.timeScale = steps[(idx + 1) % steps.length];
+  showReadabilityToast(`Velocidad ${state.readability.timeScale}×`, 1.1);
+  syncReadabilityUi();
+});
+
+document.querySelectorAll('.rgmode-btn').forEach((b) => {
+  b.onclick = () => {
+    const mode = b.dataset.rgmode || 'platformer';
+    const r = state.readability;
+    r.gameMode = mode;
+    r.vx = 0;
+    r.vy = 0;
+    r.hopZ = 0;
+    r.hopVz = 0;
+    r.crouching = false;
+    if (mode === 'topdown') {
+      r.playerX = GAME_W / 2;
+      r.playerY = GAME_H * 0.56;
+      r.grounded = true;
+      showReadabilityToast('Modo RPG Top-Down (WASD 8-Dir)', 1.4);
+    } else {
+      r.playerX = GAME_W / 2;
+      r.playerY = GAME_GROUND_Y;
+      r.grounded = true;
+      showReadabilityToast('Modo Plataforma 2D (WASD + Doble Salto)', 1.4);
+    }
+    r.contrastThrottle = 0;
+    syncReadabilityUi();
+    renderReadabilityPreview();
+  };
+});
+
 document.querySelectorAll('.rscale-btn').forEach((b) => {
   b.onclick = () => {
-    state.readability.scale = Number(b.dataset.rscale) || 2;
+    const val = b.dataset.rscale === 'auto' ? 'auto' : (Number(b.dataset.rscale) || 2);
+    setReadabilityScaleValue(val, true);
+  };
+});
+$('rng-readability-scale')?.addEventListener('input', (e) => {
+  setReadabilityScaleValue(Number(e.target.value) / 100, true);
+});
+
+document.querySelectorAll('.rinspect-btn').forEach((b) => {
+  b.onclick = () => {
+    state.readability.inspect = b.dataset.rinspect || 'normal';
+    state.readability.contrastThrottle = 0;
     syncReadabilityUi();
     renderReadabilityPreview();
   };
 });
 document.querySelectorAll('.rscene-btn').forEach((b) => {
   b.onclick = () => {
-    state.readability.scene = b.dataset.rscene;
+    const sc = b.dataset.rscene;
+    if (sc === 'custom') {
+      if (state.readability.customBgImg && state.readability.scene !== 'custom') {
+        state.readability.scene = 'custom';
+        state.readability.contrastThrottle = 0;
+        syncReadabilityUi();
+        renderReadabilityPreview();
+      } else {
+        $('input-readability-bg')?.click();
+      }
+      return;
+    }
+    state.readability.scene = sc;
+    state.readability.contrastThrottle = 0;
     syncReadabilityUi();
     renderReadabilityPreview();
   };
 });
+$('input-readability-bg')?.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  if (state.readability.customBgUrl) {
+    URL.revokeObjectURL(state.readability.customBgUrl);
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    state.readability.customBgUrl = url;
+    state.readability.customBgImg = img;
+    state.readability.scene = 'custom';
+    state.readability.contrastThrottle = 0;
+    syncReadabilityUi();
+    renderReadabilityPreview();
+  };
+  img.src = url;
+  e.target.value = '';
+});
+
+// Interactive On-Canvas Keyboard Keycaps (clickable + mouse-holdable + live key sync!)
+document.querySelectorAll('.rwasd-key').forEach((btn) => {
+  const keyName = btn.dataset.rkey;
+  const setDown = (down) => {
+    const r = state.readability;
+    if (keyName === 'esc') {
+      if (down) {
+        r.playable = false;
+        clearReadabilityKeys();
+        syncReadabilityUi();
+      }
+      return;
+    }
+    if (down && !r.playable) {
+      r.playable = true;
+      r.patrol = false;
+      syncReadabilityUi();
+    }
+    if (keyName in r.keys) {
+      r.keys[keyName] = down;
+      if (down && keyName === 'dash') triggerReadabilityDash();
+      if (down && keyName === 'attack') triggerReadabilityAttack();
+      if (down && keyName === 'hit') triggerReadabilityHit();
+      syncWasdKeycapUi();
+    }
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.setPointerCapture(e.pointerId);
+    setDown(true);
+  });
+  btn.addEventListener('pointerup', () => setDown(false));
+  btn.addEventListener('pointercancel', () => setDown(false));
+  btn.addEventListener('lostpointercapture', () => setDown(false));
+});
+
+// Direct Canvas Interaction: Drag Sprite Corners to Scale, Drag Sprite to Move, Wheel to Zoom, Click to Hop/Attack!
+function hitTestReadabilitySprite(gx, gy) {
+  const rect = state.readability.spriteRect;
+  if (!rect) return { corner: null, inside: false };
+  const corners = [
+    { id: 'nw', x: rect.sx - 2, y: rect.sy - 2 },
+    { id: 'ne', x: rect.sx + rect.dw + 2, y: rect.sy - 2 },
+    { id: 'sw', x: rect.sx - 2, y: rect.sy + rect.dh + 2 },
+    { id: 'se', x: rect.sx + rect.dw + 2, y: rect.sy + rect.dh + 2 },
+  ];
+  for (const c of corners) {
+    if (Math.hypot(gx - c.x, gy - c.y) <= 8) {
+      return { corner: c.id, inside: true };
+    }
+  }
+  const inside = gx >= rect.sx - 3 && gx <= rect.sx + rect.dw + 3 && gy >= rect.sy - 3 && gy <= rect.sy + rect.dh + 3;
+  return { corner: null, inside };
+}
+
+const rCanvasEl = $('readability-canvas');
+if (rCanvasEl) {
+  let dragStartScale = 2;
+  let dragStartDist = 1;
+  let dragAnchorX = 160;
+  let dragAnchorY = 120;
+  let dragOffX = 0;
+  let dragOffY = 0;
+  let lastGx = 0;
+  let lastGy = 0;
+  let lastMoveTs = 0;
+  let movedEnough = false;
+
+  const toGameCoords = (e) => {
+    const rect = rCanvasEl.getBoundingClientRect();
+    return {
+      gx: ((e.clientX - rect.left) / rect.width) * GAME_W,
+      gy: ((e.clientY - rect.top) / rect.height) * GAME_H,
+    };
+  };
+
+  rCanvasEl.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const step = e.shiftKey ? 0.1 : 0.25;
+    const cur = getEffectiveReadabilityScale();
+    const next = cur + (e.deltaY < 0 ? step : -step);
+    setReadabilityScaleValue(next, true);
+  }, { passive: false });
+
+  rCanvasEl.addEventListener('dblclick', (e) => {
+    const { gx, gy } = toGameCoords(e);
+    const hit = hitTestReadabilitySprite(gx, gy);
+    if (hit.inside || hit.corner) {
+      setReadabilityScaleValue('auto', true);
+    }
+  });
+
+  rCanvasEl.addEventListener('pointermove', (e) => {
+    const { gx, gy } = toGameCoords(e);
+    const r = state.readability;
+    r.lightX = gx;
+    r.lightY = gy;
+    r.lightHovering = true;
+
+    if (r.spriteDragMode === 'scale') {
+      const dist = Math.max(6, Math.hypot(gx - dragAnchorX, gy - dragAnchorY));
+      const ratio = dist / Math.max(6, dragStartDist);
+      setReadabilityScaleValue(dragStartScale * ratio, true);
+      movedEnough = true;
+      return;
+    }
+    if (r.spriteDragMode === 'move') {
+      const now = performance.now();
+      const dt = Math.max(0.012, (now - lastMoveTs) / 1000);
+      const nx = Math.max(14, Math.min(GAME_W - 14, gx + dragOffX));
+      const ny = Math.max(20, Math.min(r.gameMode === 'topdown' ? GAME_H - 8 : GAME_GROUND_Y, gy + dragOffY));
+      r.vx = Math.max(-220, Math.min(220, (nx - r.playerX) / dt));
+      r.vy = Math.max(-220, Math.min(220, (ny - r.playerY) / dt));
+      r.playerX = nx;
+      r.playerY = ny;
+      r.hopZ = 0;
+      r.grounded = r.gameMode === 'topdown' || ny >= GAME_GROUND_Y;
+      lastGx = gx;
+      lastGy = gy;
+      lastMoveTs = now;
+      movedEnough = true;
+      return;
+    }
+
+    if (r.inspect === 'light') {
+      r.hoverSprite = false;
+      r.hoverCorner = null;
+      rCanvasEl.style.cursor = 'crosshair';
+      return;
+    }
+
+    const hit = hitTestReadabilitySprite(gx, gy);
+    r.hoverSprite = hit.inside;
+    r.hoverCorner = hit.corner;
+    if (hit.corner === 'nw' || hit.corner === 'se') rCanvasEl.style.cursor = 'nwse-resize';
+    else if (hit.corner === 'ne' || hit.corner === 'sw') rCanvasEl.style.cursor = 'nesw-resize';
+    else if (hit.inside) rCanvasEl.style.cursor = 'grab';
+    else rCanvasEl.style.cursor = 'pointer';
+  });
+
+  rCanvasEl.addEventListener('pointerleave', () => {
+    const r = state.readability;
+    r.lightHovering = false;
+    if (!r.spriteDragMode) {
+      r.hoverSprite = false;
+      r.hoverCorner = null;
+    }
+  });
+
+  rCanvasEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const { gx, gy } = toGameCoords(e);
+    const r = state.readability;
+    movedEnough = false;
+
+    if (r.inspect === 'light') {
+      r.lightX = gx;
+      r.lightY = gy;
+      return;
+    }
+
+    const hit = hitTestReadabilitySprite(gx, gy);
+    if (hit.corner && r.spriteRect) {
+      r.spriteDragMode = 'scale';
+      r.hoverCorner = hit.corner;
+      dragStartScale = getEffectiveReadabilityScale();
+      dragAnchorX = r.spriteRect.cx;
+      dragAnchorY = r.spriteRect.cy;
+      dragStartDist = Math.max(8, Math.hypot(gx - dragAnchorX, gy - dragAnchorY));
+      rCanvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (hit.inside) {
+      r.spriteDragMode = 'move';
+      r.patrol = false;
+      dragOffX = r.playerX - gx;
+      dragOffY = r.playerY - gy;
+      lastGx = gx;
+      lastGy = gy;
+      lastMoveTs = performance.now();
+      rCanvasEl.style.cursor = 'grabbing';
+      rCanvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Quick interactive click on stage: face clicked direction & hop!
+    r.facing = gx >= r.playerX ? 1 : -1;
+    if (r.gameMode === 'topdown') {
+      r.hopVz = 105;
+      spawnDustBurst(r.playerX, r.playerY, 5);
+    } else if (r.grounded) {
+      r.vy = -132;
+      r.vx = r.facing * 44;
+      r.grounded = false;
+      spawnDustBurst(r.playerX, r.playerY, 5);
+    }
+  });
+
+  const endSpriteDrag = () => {
+    const r = state.readability;
+    if (!r.spriteDragMode) return;
+    const wasMove = r.spriteDragMode === 'move';
+    r.spriteDragMode = null;
+    rCanvasEl.style.cursor = r.hoverSprite ? 'grab' : 'pointer';
+    if (wasMove && !movedEnough) {
+      triggerReadabilityAttack();
+    }
+  };
+  rCanvasEl.addEventListener('pointerup', endSpriteDrag);
+  rCanvasEl.addEventListener('pointercancel', endSpriteDrag);
+}
+
+// Drag-to-reposition floating PiP + Double-click to expand Theater mode
+const rHandleEl = $('readability-drag-handle');
+if (rHandleEl) {
+  let dragPip = false;
+  let dragDx = 0;
+  let dragDy = 0;
+  rHandleEl.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button')) return;
+    state.readability.expanded = !state.readability.expanded;
+    syncReadabilityUi();
+  });
+  rHandleEl.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const pip = $('readability-pip');
+    if (!pip) return;
+    const r = state.readability;
+    if (r.expanded) {
+      // Smoothly undock from Theater mode when user drags the header!
+      const pRect = pip.getBoundingClientRect();
+      r.expanded = false;
+      r.panelWidth = pRect.width;
+      r.panelLeft = pRect.left;
+      r.panelTop = pRect.top;
+      pip.classList.remove('is-expanded');
+      $('readability-backdrop')?.classList.add('hidden');
+      pip.style.width = `${Math.round(pRect.width)}px`;
+      pip.style.left = `${Math.round(pRect.left)}px`;
+      pip.style.top = `${Math.round(pRect.top)}px`;
+      syncReadabilityUi();
+    }
+    const pRect = pip.getBoundingClientRect();
+    dragPip = true;
+    dragDx = e.clientX - pRect.left;
+    dragDy = e.clientY - pRect.top;
+    rHandleEl.setPointerCapture(e.pointerId);
+  });
+  rHandleEl.addEventListener('pointermove', (e) => {
+    if (!dragPip) return;
+    const pip = $('readability-pip');
+    if (!pip) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxL = Math.max(8, vw - pip.offsetWidth - 8);
+    const maxT = Math.max(8, vh - pip.offsetHeight - 8);
+    const nx = Math.max(8, Math.min(maxL, e.clientX - dragDx));
+    const ny = Math.max(8, Math.min(maxT, e.clientY - dragDy));
+    state.readability.panelLeft = nx;
+    state.readability.panelTop = ny;
+    pip.style.left = `${Math.round(nx)}px`;
+    pip.style.top = `${Math.round(ny)}px`;
+  });
+  rHandleEl.addEventListener('pointerup', () => { dragPip = false; });
+  rHandleEl.addEventListener('pointercancel', () => { dragPip = false; });
+}
+
+// 8-Way Free Window Resize (Drag ANY Edge or Corner to Expand or Shrink Vista Juego!)
+const rPipEl = $('readability-pip');
+if (rPipEl) {
+  let resizeDir = null;
+  let startX = 0;
+  let startY = 0;
+  let startW = 440;
+  let startH = 340;
+  let startLeft = 0;
+  let startTop = 0;
+  let startRight = 0;
+  let startBottom = 0;
+  let startViewportW = 418;
+  let startViewportH = 235;
+  let chromeH = 105;
+  let padX = 22;
+
+  const badgeEl = $('readability-resize-badge');
+  const finishWindowResize = () => {
+    if (!resizeDir) return;
+    resizeDir = null;
+    rPipEl.classList.remove('is-resizing');
+    badgeEl?.classList.add('hidden');
+  };
+
+  rPipEl.querySelectorAll('[data-rresize]').forEach((handle) => {
+    handle.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      const r = state.readability;
+      r.expanded = false;
+      r.panelWidth = 440;
+      r.panelLeft = null;
+      r.panelTop = null;
+      syncReadabilityUi();
+      showReadabilityToast('Tamaño restaurado (440px)', 1.2);
+    });
+
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = state.readability;
+      const pRect = rPipEl.getBoundingClientRect();
+      const vpWrap = $('readability-viewport-wrap');
+      const vRect = vpWrap ? vpWrap.getBoundingClientRect() : pRect;
+
+      // If currently in Theater modal, seamlessly detach into free-floating at current exact rect
+      if (r.expanded) {
+        r.expanded = false;
+        rPipEl.classList.remove('is-expanded');
+        $('readability-backdrop')?.classList.add('hidden');
+        rPipEl.style.width = `${Math.round(pRect.width)}px`;
+        rPipEl.style.left = `${Math.round(pRect.left)}px`;
+        rPipEl.style.top = `${Math.round(pRect.top)}px`;
+        r.panelWidth = pRect.width;
+        r.panelLeft = pRect.left;
+        r.panelTop = pRect.top;
+        syncReadabilityUi();
+      }
+
+      resizeDir = handle.dataset.rresize;
+      startX = e.clientX;
+      startY = e.clientY;
+      startW = pRect.width;
+      startH = pRect.height;
+      startLeft = pRect.left;
+      startTop = pRect.top;
+      startRight = pRect.right;
+      startBottom = pRect.bottom;
+      startViewportW = vRect.width;
+      startViewportH = vRect.height;
+      chromeH = Math.max(60, startH - startViewportH);
+      padX = Math.max(0, startW - startViewportW);
+
+      rPipEl.classList.add('is-resizing');
+      handle.setPointerCapture(e.pointerId);
+    });
+
+    handle.addEventListener('pointermove', (e) => {
+      if (!resizeDir) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      const hasE = resizeDir.includes('e');
+      const hasW = resizeDir.includes('w');
+      const hasS = resizeDir.includes('s');
+      const hasN = resizeDir.includes('n');
+
+      const wFromX = hasE ? (startW + dx) : hasW ? (startW - dx) : startW;
+      const wFromY = hasS
+        ? ((startViewportH + dy) * (16 / 9) + padX)
+        : hasN
+          ? ((startViewportH - dy) * (16 / 9) + padX)
+          : startW;
+
+      let targetW = startW;
+      if ((hasE || hasW) && (hasN || hasS)) {
+        targetW = Math.abs(wFromX - startW) >= Math.abs(wFromY - startW) ? wFromX : wFromY;
+      } else if (hasE || hasW) {
+        targetW = wFromX;
+      } else {
+        targetW = wFromY;
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const maxWByWidth = vw - 16;
+      const maxWByHeight = Math.max(300, (vh - 16 - chromeH) * (16 / 9) + padX);
+      const maxW = Math.min(maxWByWidth, maxWByHeight);
+      const clampedW = Math.max(290, Math.min(maxW, targetW));
+
+      rPipEl.style.width = `${Math.round(clampedW)}px`;
+      rPipEl.classList.toggle('is-compact', clampedW < 370);
+      const newH = rPipEl.offsetHeight;
+
+      let newLeft = hasW ? (startRight - clampedW) : startLeft;
+      let newTop = hasN ? (startBottom - newH) : startTop;
+      newLeft = Math.max(8, Math.min(vw - clampedW - 8, newLeft));
+      newTop = Math.max(8, Math.min(vh - newH - 8, newTop));
+
+      rPipEl.style.left = `${Math.round(newLeft)}px`;
+      rPipEl.style.top = `${Math.round(newTop)}px`;
+      rPipEl.style.right = 'auto';
+      rPipEl.style.bottom = 'auto';
+
+      state.readability.panelWidth = clampedW;
+      state.readability.panelLeft = newLeft;
+      state.readability.panelTop = newTop;
+
+      if (badgeEl) {
+        badgeEl.textContent = `${Math.round(clampedW)} × ${Math.round(newH)} px`;
+        badgeEl.classList.remove('hidden');
+      }
+    });
+
+    handle.addEventListener('pointerup', finishWindowResize);
+    handle.addEventListener('pointercancel', finishWindowResize);
+    handle.addEventListener('lostpointercapture', finishWindowResize);
+  });
+
+  window.addEventListener('resize', () => {
+    if (state.readability.open && !state.readability.expanded) {
+      applyReadabilityPanelBounds();
+    }
+  });
+}
 $('btn-primary-swatch').onclick = () => $('input-color-picker').click();
 $('input-color-picker').oninput = (e) => setPrimaryColor(e.target.value);
 $('btn-replace-color-picker').onclick = () => {
@@ -3561,6 +5606,81 @@ window.addEventListener('keydown', (e) => {
   }
   if (state.settingsOpen) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+
+  // Interactive Playtest controls inside Vista Juego (instant WASD / Arrows — zero friction!)
+  if (state.view === 'editor' && state.readability.open && !(e.ctrlKey || e.metaKey || e.altKey)) {
+    const r = state.readability;
+    const rk = e.key.toLowerCase();
+    if (e.key === 'Escape' && (r.playable || r.expanded)) {
+      e.preventDefault();
+      if (r.playable) {
+        r.playable = false;
+        clearReadabilityKeys();
+      } else if (r.expanded) {
+        r.expanded = false;
+      }
+      syncReadabilityUi();
+      return;
+    }
+
+    // Pressing WASD or Arrows while Vista Juego is open immediately activates playable mode!
+    const isMoveKey = rk === 'a' || rk === 'd' || rk === 'w' || rk === 's'
+      || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown';
+    if (isMoveKey) {
+      e.preventDefault();
+      if (!r.playable) {
+        r.playable = true;
+        r.patrol = false;
+        syncReadabilityUi();
+      }
+      if (rk === 'a' || e.key === 'ArrowLeft') r.keys.left = true;
+      if (rk === 'd' || e.key === 'ArrowRight') r.keys.right = true;
+      if (rk === 'w' || e.key === 'ArrowUp') r.keys.up = true;
+      if (rk === 's' || e.key === 'ArrowDown') r.keys.down = true;
+      syncWasdKeycapUi();
+      return;
+    }
+
+    if (r.playable) {
+      if (e.key === ' ') {
+        e.preventDefault();
+        r.keys.jump = true;
+        syncWasdKeycapUi();
+        return;
+      }
+      if (e.key === 'Shift') {
+        e.preventDefault();
+        r.keys.dash = true;
+        triggerReadabilityDash();
+        syncWasdKeycapUi();
+        return;
+      }
+      if (rk === 'q') {
+        e.preventDefault();
+        r.keys.attack = true;
+        triggerReadabilityAttack();
+        syncWasdKeycapUi();
+        return;
+      }
+      if (rk === 'f') {
+        e.preventDefault();
+        r.keys.hit = true;
+        triggerReadabilityHit();
+        syncWasdKeycapUi();
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setReadabilityScaleValue(getEffectiveReadabilityScale() + 0.25, true);
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        setReadabilityScaleValue(getEffectiveReadabilityScale() - 0.25, true);
+        return;
+      }
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject(e.shiftKey); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); promptOpenImage(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); createBlankCanvas(); return; }
@@ -3581,6 +5701,25 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'x') $('btn-swap-colors').click();
   else if (k === 'escape') { state.selection = null; updateSelectionLabel(); redraw(); }
   else if (['1', '2', '3'].includes(k)) selectBrush(Number(k));
+});
+
+window.addEventListener('keyup', (e) => {
+  const rk = e.key.toLowerCase();
+  const k = state.readability.keys;
+  let changed = false;
+  if (rk === 'a' || e.key === 'ArrowLeft') { k.left = false; changed = true; }
+  if (rk === 'd' || e.key === 'ArrowRight') { k.right = false; changed = true; }
+  if (rk === 'w' || e.key === 'ArrowUp') { k.up = false; changed = true; }
+  if (rk === 's' || e.key === 'ArrowDown') { k.down = false; changed = true; }
+  if (e.key === ' ') { k.jump = false; changed = true; }
+  if (e.key === 'Shift') { k.dash = false; changed = true; }
+  if (rk === 'q') { k.attack = false; changed = true; }
+  if (rk === 'f') { k.hit = false; changed = true; }
+  if (changed) syncWasdKeycapUi();
+});
+
+window.addEventListener('blur', () => {
+  clearReadabilityKeys();
 });
 
 async function loadPresetsAndPalettes() {
